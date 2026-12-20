@@ -72,7 +72,7 @@ jobs:
           if ($files.Count -ne 4) { throw 'Missing release assets' }
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists. Increase the version; existing assets will not be overwritten." }
-          $notes = 'Windows x64 preview. Setup checks WebView2 and optionally installs Ollama and qwen2.5:7b. Existing LawCheckAI data is retained. CI smoke test excludes Ollama download and live legal API. See INSTALL.md. Verify SHA256SUMS.txt.'
+          $notes = 'Windows x64 preview. Setup checks WebView2; optional Ollama preparation failure no longer blocks application installation. Includes local AI status and repair. Existing LawCheckAI data is retained. CI tests mock loopback API and smoke-install; excludes actual Ollama download and live legal API. See INSTALL.md. Verify SHA256SUMS.txt.'
           gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "LawCheck AI $tag" --notes $notes --prerelease
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed' }
 

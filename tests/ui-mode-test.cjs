@@ -140,3 +140,7 @@ els.toggleSettings.onclick();assert.equal(els.defaultCommand.value,'쳇공문_')
 els.reviewScope.value='paragraph';els.reviewScope.onchange();
 assert.deepEqual(posted.at(-1),{type:'rememberReviewMode',command:'쳇공문_',scope:'paragraph'});
 console.log('PASS remembered review mode, scope, transient capture and tray startup setting');
+
+els.localAiStatus.onclick();assert.equal(posted.at(-1).type,'localAiStatus');
+els.localAiRepair.onclick();assert.equal(posted.at(-1).type,'localAiRepair');
+console.log('PASS local AI status and repair buttons');

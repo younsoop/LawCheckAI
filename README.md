@@ -1,4 +1,4 @@
-# LawCheck AI v0.5.1 (Windows 개발 프리뷰)
+# LawCheck AI v0.5.2 (Windows 개발 프리뷰)
 법령·자치법규 원문을 공식 API에서 확인하고, 작성 중인 행정문서의 법적 근거 및 적합성을 검토하는 데스크톱 프로그램입니다.
 
 ## 처음 사용하기
@@ -180,3 +180,6 @@ REVIEW_BOX_USE.md 참고. 자동 삽입 모드에서 검증 후 결과창을 강
 ## v0.5.1 통합 설치 및 배포
 [설치 안내](INSTALL.md) · [GitHub Releases](https://github.com/younsoop/LawCheckAI/releases)
 Windows x64 설치파일과 독립 실행 ZIP은 Actions의 Windows installer and release 작업에서 빌드/테스트 성공 후 게시합니다. 소스에서 직접 빌드하려면 build_release.bat 실행(.NET 8 SDK, Node.js, Inno Setup 6 필요). 시험 배포이며 실제 PC에서 Ollama 모델 다운로드와 법제처 API 연결을 확인하세요.
+
+## v0.5.2 로컬 AI 설치 복구
+WebView2만 필수 설치로 처리하며 Ollama/기본 모델 준비 실패는 앱 설치를 취소하지 않습니다. 트레이 및 환경설정에서 상태 확인과 복구를 실행할 수 있습니다. 자세한 내용은 INSTALL.md를 참고하세요.

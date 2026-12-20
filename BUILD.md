@@ -128,3 +128,7 @@ v0.2.6: EXTERNAL_USE.md 참고. Node UI 모의 검사 및 XML 검사는 통과�
 - build_release.bat 또는 PowerShell에서 .\installer\build-release.ps1 실행.
 - GitHub Actions windows-2022에서 단위 테스트, UI 모의 테스트, self-contained publish, Inno Setup 컴파일, 로컬 AI 미선택 임시 설치/제거 스모크 후 프리릴리스.
 - 실제 사용자 계정에서 Ollama/모델 신규 설치, 기존 설치 재사용, WebView2 누락, 기존 OC/설정/색인 보존, 트레이 자동 시작, 제거 및 재설치 확인 필요.
+
+## v0.5.2
+- v0.5.2 릴리스: PowerShell JSON 테스트, Node 모의 루프백 API 테스트, UI 및 단위 테스트, Windows 설치/제거 스모크를 성공한 뒤 배포.
+- 복구 스크립트는 Setup과 portable publish에 포함.

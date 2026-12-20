@@ -24,9 +24,14 @@ try {
     Assert-Exit 'Unit tests'
     & node 'tests/ui-mode-test.cjs'
     Assert-Exit 'UI mock tests'
+    & powershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File 'installer/Repair-LocalAI.ps1' -SelfTest
+    Assert-Exit 'Local AI PowerShell JSON tests'
+    & node 'tests/local-ai-probe-test.cjs'
+    Assert-Exit 'Local AI loopback integration tests'
     & dotnet publish 'src/LawCheckAI/LawCheckAI.csproj' -c Release -r win-x64 --self-contained true -o $publish -p:PublishSingleFile=false -p:UseAppHost=true
     Assert-Exit 'Windows publish'
     if (!(Test-Path (Join-Path $publish 'LawCheckAI.exe')) -or !(Test-Path (Join-Path $publish 'www/index.html'))) { throw 'Incomplete Windows publish' }
+    if (!(Test-Path (Join-Path $publish 'Repair-LocalAI.ps1'))) { throw 'Repair helper missing' }
     Copy-Item 'ollama_local_start.bat' $publish
     Copy-Item 'FREE_MODE.md' $publish
     Copy-Item 'INSTALL.md' $publish
@@ -45,7 +50,7 @@ try {
         # This smoke does not start the app or modify user settings and OC files.
         $smoke = Join-Path $workspace 'smoke-install'
         $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/MERGETASKS="!localai,!desktopicon"',"/DIR=`"$smoke`"" -PassThru -Wait
-        if ($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke 'LawCheckAI.exe')) -or !(Test-Path (Join-Path $smoke 'www/index.html'))) { throw "Installer smoke failed ($($p.ExitCode))" }
+        if ($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke 'LawCheckAI.exe')) -or !(Test-Path (Join-Path $smoke 'www/index.html')) -or !(Test-Path (Join-Path $smoke 'Repair-LocalAI.ps1'))) { throw "Installer smoke failed ($($p.ExitCode))" }
         $uninstall = Get-ChildItem -LiteralPath $smoke -Filter 'unins*.exe' | Select-Object -First 1
         if (!$uninstall) { throw 'Uninstaller missing' }
         $p = Start-Process -FilePath $uninstall.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
