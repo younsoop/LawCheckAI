@@ -1,0 +1,87 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const html=fs.readFileSync('src/LawCheckAI/www/index.html','utf8'), js=fs.readFileSync('src/LawCheckAI/www/app.js','utf8');
+const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
+const make=()=>({value:'',textContent:'',checked:false,hidden:false,disabled:false,children:[],classList:{toggle(){}},addEventListener(){},setAttribute(){},replaceChildren(){this.children=[]},append(x){this.children.push(x)},focus(){},dispatchEvent(){},showModal(){this.open=true},close(){this.open=false}});
+const els=Object.fromEntries(ids.map(id=>[id,make()]));els.aiMode.value='local';
+let recv,posted=[];
+const document={getElementById:id=>{assert(els[id], 'missing id '+id);return els[id]},addEventListener(){},querySelectorAll:()=>[],createElement:make,activeElement:null};
+vm.runInNewContext(js,{window:{chrome:{webview:{postMessage:m=>posted.push(m),addEventListener:(e,cb)=>recv=cb}}},document,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},Event:class{}});
+assert.equal(posted[0].type,'ready');
+for(const mode of ['local','law','manual','openai']){
+  recv({data:{type:'settings',data:{settings:{aiMode:mode,localModel:'qwen2.5:7b',model:'gpt-4o-mini',jurisdiction:'전주시',format:'auto',allowedApps:'notepad',tray:true,autoStart:false,externalSuggestions:false,externalCopyFallback:true},hasOc:true,hasKey:false}}});
+  assert.equal(els.localConfig.hidden,mode!=='local');assert.equal(els.openaiConfig.hidden,mode!=='openai');
+  els.saveSettings.onclick();assert.equal(posted.at(-1).aiMode,mode);
+}
+recv({data:{type:'result',data:{status:'수동 검토 준비',summary:'테스트',sources:[],warnings:[],rewrite:'',manualPrompt:'요청문'}}});
+assert.equal(els.manualWrap.hidden,false);assert.equal(els.manualPrompt.value,'요청문');
+els.copyPrompt.onclick();assert.deepEqual(posted.at(-1),{type:'copy',text:'요청문'});
+els.run.onclick();assert.equal(els.manualWrap.hidden,true);
+recv({data:{type:'progress',data:'공식 법령 조회 중'}});assert.equal(els.progressStage.textContent,'공식 법령 조회 중');
+recv({data:{type:'result',data:{status:'원문 조회 실패',summary:'테스트',sources:[],warnings:['오류'],rewrite:'',candidates:'후보',checkPoints:'확인'}}});assert.equal(els.candidateWrap.hidden,false);assert.equal(els.candidates.textContent,'후보');assert.equal(els.checkPoints.textContent,'확인');assert.equal(els.sourceHeading.textContent,'공식 법령 원문 (0개)');
+recv({data:{type:'capture',data:{text:'검증할 문장',command:'쳇_문단검증',process:'Hwp',method:'선택 영역 복사'}}});
+assert.equal(els.document.value,'검증할 문장');assert.equal(els.command.value,'쳇_문단검증');assert.equal(els.consent.checked,false);assert.equal(els.externalInfo.hidden,false);
+els.returnEditor.onclick();assert.equal(posted.at(-1).type,'returnEditor');
+els.rewrite.textContent='수정 문안';els.copyReturn.onclick();assert.deepEqual(posted.at(-1),{type:'copyReturn',text:'수정 문안'});
+recv({data:{type:'hotkeys',data:[{key:'Ctrl+Shift+F9',action:'문단/선택',registered:true},{key:'Ctrl+Shift+F10',action:'문서 전체',registered:false}]}});
+assert(els.hotkeyStatus.textContent.includes('Ctrl+Shift+F9 · 문단/선택 : 등록 성공'));
+assert(els.hotkeyStatus.textContent.includes('Ctrl+Shift+F10 · 문서 전체 : 등록 실패'));
+els.retryHotkeys.onclick();assert.equal(posted.at(-1).type,'retryHotkeys');
+els.importClipboard.onclick();assert.equal(posted.at(-1).type,'importClipboard');
+recv({data:{type:'capture',data:{text:'직접 복사한 문장',command:'쳇_문단검증',process:'수동 복사',method:'직접 가져오기',canReturn:false}}});
+assert.equal(els.document.value,'직접 복사한 문장');assert.equal(els.returnEditor.hidden,true);assert.equal(els.copyReturn.hidden,true);assert.equal(els.consent.checked,false);
+recv({data:{type:'hotkeys',data:[
+ {key:'Ctrl+Alt+K',action:'문단/선택',registered:true},
+ {key:'Ctrl+Shift+F8',action:'문서 전체',registered:true},
+ {key:'Alt+F7',action:'복사한 텍스트',registered:true}]}});
+els.toggleSettings.onclick();assert.equal(els.hkMod0.value,'Ctrl+Alt');assert.equal(els.hkKey0.value,'K');
+els.hkMod1.value='Ctrl+Alt';els.hkKey1.value='K';els.saveHotkeys.onclick();assert(els.hotkeyFeedback.textContent.includes('중복'));
+els.hkKey1.value='J';els.saveHotkeys.onclick();assert.deepEqual(posted.at(-1),{type:'saveHotkeys',paragraph:'Ctrl+Alt+K',whole:'Ctrl+Alt+J',clipboard:'Alt+F7',externalAutoReview:false,externalOutput:'show',externalSelectionInsert:false,externalBoxFormat:'rtf-mono',externalStyleAuto:true,externalWidthMode:'auto',externalWidthMm:170,externalKeepTogether:true});
+recv({data:{type:'hotkeySave',data:{ok:false,message:'등록 실패. 기존 단축키 유지'}}});assert.equal(els.saveHotkeys.disabled,false);assert(els.hotkeyFeedback.textContent.includes('등록 실패'));
+els.resetHotkeys.onclick();assert.equal(els.hkKey0.value,'F9');assert.equal(els.hkKey1.value,'F10');assert.equal(els.hkKey2.value,'F11');
+els.saveHotkeys.onclick();assert.equal(posted.at(-1).paragraph,'Ctrl+Shift+F9');
+recv({data:{type:'hotkeySave',data:{ok:true,message:'단축키 저장 완료'}}});assert.equal(els.saveHotkeys.disabled,false);
+recv({data:{type:'externalOptions',data:{externalAutoReview:true,externalOutput:'insert',externalSelectionInsert:true}}});
+assert.equal(els.externalAutoReview.checked,true);assert.equal(els.externalOutput.value,'insert');assert.equal(els.externalSelectionInsert.checked,true);
+els.saveHotkeys.onclick();assert.equal(posted.at(-1).externalAutoReview,true);assert.equal(posted.at(-1).externalOutput,'insert');assert.equal(posted.at(-1).externalSelectionInsert,true);
+recv({data:{type:'hotkeySave',data:{ok:true,message:'저장 완료'}}});
+els.chooseGuidelineFolder.onclick();assert.equal(posted.at(-1).type,'chooseGuidelineFolder');
+recv({data:{type:'guidelineFolder',data:'D:/guidelines'}});assert.equal(els.guidelineFolder.value,'D:/guidelines');
+els.buildGuidelines.onclick();assert.equal(posted.at(-1).type,'buildGuidelines');assert.equal(posted.at(-1).force,false);
+recv({data:{type:'guidelineFolderSaved',data:'D:/guidelines'}});
+recv({data:{type:'guidelineIndex',data:{files:2,chunks:10,reused:1,read:1,skipped:0,limited:false,warnings:[]}}});
+assert(els.guidelineIndexStatus.textContent.includes('단락 10개'));assert.equal(els.chooseGuidelineFolder.disabled,false);
+els.rebuildGuidelines.onclick();assert.equal(posted.at(-1).force,true);els.cancelGuidelines.onclick();assert.equal(posted.at(-1).type,'cancel');
+recv({data:{type:'guidelineIndexError',data:'색인 취소'}});assert.equal(els.guidelineIndexStatus.textContent,'색인 취소');
+recv({data:{type:'result',data:{status:'지침 검색 결과',summary:'가상 테스트',sources:[],warnings:[],guidelines:[{id:'G1',file:'가상지침.pdf',location:'PDF 2쪽',text:'가상 지침 내용'}]}}});
+assert.equal(els.guideSourcesWrap.hidden,false);assert.equal(els.sourceHeading.hidden,true);
+assert.equal(els.guideSources.children[0].children[0].textContent,'G1 · 가상지침.pdf · PDF 2쪽');
+els.guideSources.children[0].children[2].onclick();assert.deepEqual(posted.at(-1),{type:'openGuideline',id:'G1'});
+recv({data:{type:'result',data:{status:'법령 검토',summary:'법령',sources:[],warnings:[]}}});assert.equal(els.guideSourcesWrap.hidden,true);
+els.copyReviewBox.onclick();assert.equal(posted.at(-1).type,'copyReviewBox');
+recv({data:{type:'busy',data:true}});assert.equal(els.copyReviewBox.disabled,true);
+recv({data:{type:'busy',data:false}});assert.equal(els.copyReviewBox.disabled,false);
+recv({data:{type:'externalOptions',data:{externalAutoReview:true,externalOutput:'insert',externalSelectionInsert:true,externalBoxFormat:'rtf-color',externalStyleAuto:false}}});
+assert.equal(els.externalBoxFormat.value,'rtf-color');assert.equal(els.externalStyleAuto.checked,false);
+els.saveHotkeys.onclick();assert.equal(posted.at(-1).externalBoxFormat,'rtf-color');assert.equal(posted.at(-1).externalStyleAuto,false);
+recv({data:{type:'hotkeySave',data:{ok:true,message:'저장'}}});
+els.copyReviewTextBox.onclick();assert.equal(posted.at(-1).type,'copyReviewTextBox');
+els.oc.value='synthetic-test-oc';els.saveOc.onclick();assert.deepEqual(posted.at(-1),{type:'saveOc',oc:'synthetic-test-oc'});assert.equal(els.oc.value,'');
+recv({data:{type:'ocState',data:{hasOc:true,ocSaved:true,ocLoadError:false,message:'저장 완료'}}});
+assert(els.ocStatus.textContent.includes('암호화 저장됨'));assert.equal(els.oc.value,'');
+els.clearOc.onclick();assert.equal(posted.at(-1).type,'clearOc');
+recv({data:{type:'ocState',data:{hasOc:false,ocSaved:false,ocLoadError:false,message:'삭제 완료'}}});
+assert(els.ocStatus.textContent.includes('OC 미설정'));
+els.pasteStatusButton.onclick();assert.equal(posted.at(-1).type,'pasteStatus');
+recv({data:{type:'pasteStatus',data:{status:'입력 전송 완료',stage:'클립보드 확인'}}});assert(els.pasteStatusText.textContent.includes('입력 전송 완료'));
+els.pasteLogButton.onclick();assert.equal(posted.at(-1).type,'openPasteLog');
+recv({data:{type:'guidelineStoredStatus',data:{files:2,chunks:10,reused:2,read:0,skipped:0,persistent:true,snapshotReused:true,indexedAt:'2026-12-19 13:00:00 +09:00',warnings:[]}}});
+assert(els.guidelineIndexStatus.textContent.includes('저장 색인 유지'));assert(els.guidelineIndexStatus.textContent.includes('암호화 저장됨'));
+for(const format of ['rtf-mono','rtf-color','rtf-basic','text']){
+  recv({data:{type:'externalOptions',data:{externalBoxFormat:format,externalStyleAuto:true}}});
+  assert.equal(els.externalBoxFormat.value,format);assert.equal(els.externalStyleAuto.checked,true);
+}
+recv({data:{type:'externalOptions',data:{externalBoxFormat:'rtf-mono',externalWidthMode:'custom',externalWidthMm:230,externalKeepTogether:false}}});
+assert.equal(els.externalWidthMode.value,'custom');assert.equal(els.externalWidthMm.value,'230');assert.equal(els.externalWidthCustom.hidden,false);assert.equal(els.externalKeepTogether.checked,false);
+recv({data:{type:'hotkeySave',data:{ok:true,message:'저장'}}});
+els.saveHotkeys.onclick();assert.equal(posted.at(-1).externalWidthMode,'custom');assert.equal(posted.at(-1).externalWidthMm,230);assert.equal(posted.at(-1).externalKeepTogether,false);
+console.log('PASS UI mock: modes, hotkeys, background, persistent guidelines, review box, OC, paste status/log');
