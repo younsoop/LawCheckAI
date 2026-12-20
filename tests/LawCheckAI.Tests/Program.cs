@@ -326,7 +326,7 @@ var displayGroups=GuidelineDisplay.Group(groupedGuides);
 Assert(displayGroups.Length==3&&displayGroups[0].ReferenceLine=="70쪽 [G5, G2] · 394쪽 [G1] · 436쪽 [G4]","group by file, numeric page and character order");
 Assert(displayGroups[2].File=="다른폴더/가상지침.pdf"&&groupedGuides[0].Id=="G1","distinct relative paths and original source IDs");
 var groupedBox=ReviewBox.Create(guideBox with{Guidelines=groupedGuides},false);
-Assert(groupedBox.ClipboardHtml.Contains("70쪽 [G5, G2] · 394쪽 [G1] · 436쪽 [G4]")&&!groupedBox.ClipboardHtml.Contains("가상지침.pdf")&&!groupedBox.PlainText.Contains("문자 641"),"compact grouped review box");
+Assert(System.Net.WebUtility.HtmlDecode(groupedBox.ClipboardHtml).Contains("70쪽 [G5, G2] · 394쪽 [G1] · 436쪽 [G4]")&&!groupedBox.ClipboardHtml.Contains("가상지침.pdf")&&!groupedBox.PlainText.Contains("문자 641"),"compact grouped review box");
 var groupedSections=GuidelineDisplay.Group(new GuidelineEvidence[]{
     new("G1","가상.hwpx","구역 10 · 문단 2~4","가상",1,2),
     new("G2","가상.hwpx","구역 2 · 문단 10~12 · 문자 1~800","가상",1,2)
