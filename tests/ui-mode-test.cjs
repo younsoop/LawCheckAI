@@ -144,3 +144,6 @@ console.log('PASS remembered review mode, scope, transient capture and tray star
 els.localAiStatus.onclick();assert.equal(posted.at(-1).type,'localAiStatus');
 els.localAiRepair.onclick();assert.equal(posted.at(-1).type,'localAiRepair');
 console.log('PASS local AI status and repair buttons');
+
+els.checkUpdate.onclick();assert.equal(posted.at(-1).type,'checkUpdate');
+console.log('PASS in-app update button');

@@ -110,13 +110,34 @@ public sealed class MainWindow:Forms.Form {
             using var process=Process.Start(info);
         }catch{Forms.MessageBox.Show("로컬 AI 도구를 시작하지 못했습니다. Windows PowerShell 및 기관 보안 정책을 확인하세요.");}
     }
+    bool updating;
+    void CheckUpdate(){
+        if(updating||busy||captureBusy){Forms.MessageBox.Show("현재 작업이 끝난 후 다시 시도하세요.");return;}
+        var helper=Path.Combine(AppContext.BaseDirectory,"Apply-Update.ps1");
+        if(!File.Exists(helper)){Forms.MessageBox.Show("업데이트 도구가 없습니다. 최신 통합 설치 프로그램으로 업데이트하세요.");return;}
+        updating=true;popup?.Hide();ShowWindow();
+        try{
+            var version=typeof(Program).Assembly.GetName().Version??new Version(0,5,3);
+            using var dialog=new UpdateDialog(version);
+            if(dialog.ShowDialog(this)!=Forms.DialogResult.OK||dialog.Result==null)return;
+            var package=dialog.Result;
+            try{
+                var ps=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
+                var info=new ProcessStartInfo(ps){UseShellExecute=true,WorkingDirectory=Path.GetTempPath(),WindowStyle=ProcessWindowStyle.Hidden};
+                foreach(var arg in new[]{"-NoLogo","-NoProfile","-ExecutionPolicy","RemoteSigned","-File",helper,"-Installer",package.Path,"-ExpectedSha256",package.Sha256,"-ParentPid",Environment.ProcessId.ToString()})info.ArgumentList.Add(arg);
+                using var process=Process.Start(info);
+                if(process==null)throw new InvalidOperationException();
+            }catch{UpdateClient.Discard(package);Forms.MessageBox.Show("설치 준비 도구를 실행하지 못했습니다. 현재 버전을 유지합니다.");return;}
+            exit=true;Close();
+        }finally{updating=false;}
+    }
     public MainWindow(bool startInTray=false){
         startHidden=startInTray;
         if(startHidden){Opacity=0;ShowInTaskbar=false;}
-        LoadOc();Text="LawCheck AI 0.5.2";Width=1100;Height=820;MinimumSize=new(800,600);StartPosition=Forms.FormStartPosition.CenterScreen;
+        LoadOc();Text="LawCheck AI 0.5.3";Width=1100;Height=820;MinimumSize=new(800,600);StartPosition=Forms.FormStartPosition.CenterScreen;
         Controls.Add(web);
         tray=new(){Icon=System.Drawing.SystemIcons.Information,Visible=true,Text="LawCheck AI"};
-        var menu=new Forms.ContextMenuStrip();menu.Items.Add("열기",null,(_,_)=>ShowWindow());menu.Items.Add("새 버전 확인 (GitHub Releases)",null,(_,_)=>{try{Process.Start(new ProcessStartInfo("https://github.com/younsoop/LawCheckAI/releases"){UseShellExecute=true});}catch{Forms.MessageBox.Show("GitHub Releases 페이지를 열지 못했습니다.");}});menu.Items.Add("Ollama 상태 확인 (기본 모델)",null,(_,_)=>LocalAiTool(false));menu.Items.Add("Ollama 설치 및 복구",null,(_,_)=>LocalAiTool(true));menu.Items.Add("단축키 등록 상태",null,(_,_)=>{ShowWindow();SendHotkeyStatus();});menu.Items.Add("최근 검토사항 박스 복사",null,(_,_)=>CopyRecentBox());menu.Items.Add("문자 테두리 박스 복사",null,(_,_)=>CopyRecentBox("text"));menu.Items.Add("Excel용 검토사항 복사",null,(_,_)=>CopyRecentBox("excel-html"));menu.Items.Add("최근 자동 붙여넣기 상태",null,(_,_)=>Forms.MessageBox.Show(lastInsertStatus,"LawCheck AI · 자동 붙여넣기 상태",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Information));menu.Items.Add("검증 취소",null,(_,_)=>cancellation?.Cancel());menu.Items.Add("종료",null,(_,_)=>{exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
+        var menu=new Forms.ContextMenuStrip();menu.Items.Add("열기",null,(_,_)=>ShowWindow());menu.Items.Add("새 버전 확인 및 업데이트",null,(_,_)=>CheckUpdate());menu.Items.Add("Ollama 상태 확인 (기본 모델)",null,(_,_)=>LocalAiTool(false));menu.Items.Add("Ollama 설치 및 복구",null,(_,_)=>LocalAiTool(true));menu.Items.Add("단축키 등록 상태",null,(_,_)=>{ShowWindow();SendHotkeyStatus();});menu.Items.Add("최근 검토사항 박스 복사",null,(_,_)=>CopyRecentBox());menu.Items.Add("문자 테두리 박스 복사",null,(_,_)=>CopyRecentBox("text"));menu.Items.Add("Excel용 검토사항 복사",null,(_,_)=>CopyRecentBox("excel-html"));menu.Items.Add("최근 자동 붙여넣기 상태",null,(_,_)=>Forms.MessageBox.Show(lastInsertStatus,"LawCheck AI · 자동 붙여넣기 상태",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Information));menu.Items.Add("검증 취소",null,(_,_)=>cancellation?.Cancel());menu.Items.Add("종료",null,(_,_)=>{if(updating)return;exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
         Shown+=async (_,_)=>{
             try{ApplyAutoStart();settings.Save();}
             catch{tray.ShowBalloonTip(4000,"LawCheck AI","Windows 시작 설정을 저장하지 못했습니다. 환경설정에서 다시 저장하세요.",Forms.ToolTipIcon.Warning);}
@@ -236,7 +257,9 @@ public sealed class MainWindow:Forms.Form {
     async Task Receive(string raw){
         string type="";try {
             using var j=JsonDocument.Parse(raw);var p=j.RootElement;type=S(p,"type");
+            if(updating)return;
             switch(type){
+                case "checkUpdate":CheckUpdate();break;
                 case "ready":ready=true;SendSettings();timer.Start();SendHotkeyStatus();StartGuidelineStatus();ShowPasteStatus();break;
                 case "retryHotkeys":RegisterShortcuts();SendHotkeyStatus();break;
                 case "pasteStatus":ShowPasteStatus();break;
@@ -818,7 +841,7 @@ public sealed class MainWindow:Forms.Form {
         finally{activeInputGuard?.Dispose();activeInputGuard=null;busy=false;cancellation.Dispose();cancellation=null;Send("busy",false);}
     }
     async Task CaptureHotkey(bool full,bool clipboard){
-        if(!ready||busy||captureBusy){if(ready)tray.ShowBalloonTip(2000,"LawCheck AI","현재 작업이 끝난 후 다시 호출하세요.",Forms.ToolTipIcon.Info);return;}
+        if(!ready||busy||captureBusy||updating){if(ready)tray.ShowBalloonTip(2000,"LawCheck AI","현재 작업이 끝난 후 다시 호출하세요.",Forms.ToolTipIcon.Info);return;}
         var editor=ForegroundEditor();
         if(editor==null){
             if(GetForegroundWindow()!=Handle)tray.ShowBalloonTip(2000,"LawCheck AI","허용된 편집기에서 단축키를 눌러 주세요.",Forms.ToolTipIcon.Info);
@@ -855,7 +878,7 @@ public sealed class MainWindow:Forms.Form {
     }
     sealed class SuggestionWindow:Forms.Form {protected override bool ShowWithoutActivation=>true;}
     async Task Watch(){
-        if(!settings.ExternalSuggestions||captureBusy||busy)return;
+        if(!settings.ExternalSuggestions||captureBusy||busy||updating)return;
         if(popup?.Visible==true){
             var foreground=GetForegroundWindow();
             if(foreground==popupOrigin||foreground==popup.Handle)return;

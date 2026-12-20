@@ -509,6 +509,7 @@ try{
 }finally{Directory.Delete(writingDir,true);}
 var proofBox=ReviewBox.Create(draftFinding with{ProofreadNotes=spellingFixed.Notes,WritingReferences="가상 참고 3쪽",Proofread=spellingFixed.Text},false);
 Assert(proofBox.PlainText.Contains("교정 내역 및 권장 표현")&&proofBox.PlainText.Contains("가상 참고 3쪽"),"review box includes proofread reasons and reference pages");
+await UpdateTests.Run();
 Console.WriteLine("All tests passed.");
 
 sealed class FakeAiHandler:HttpMessageHandler {

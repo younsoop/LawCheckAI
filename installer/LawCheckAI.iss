@@ -1,6 +1,6 @@
 ﻿; Compile from this folder using installer/build-release.ps1.
 #ifndef AppVersion
-  #define AppVersion "0.5.2"
+  #define AppVersion "0.5.3"
 #endif
 #ifndef PublishDir
   #error Supply /DPublishDir
@@ -44,7 +44,9 @@ Source: "Ensure-Dependencies.ps1"; Flags: dontcopy
 Name: "{group}\LawCheck AI"; Filename: "{app}\LawCheckAI.exe"
 Name: "{userdesktop}\LawCheck AI"; Filename: "{app}\LawCheckAI.exe"; Tasks: desktopicon
 Name: "{group}\Ollama 설치 및 복구"; Filename: "{app}\ollama_local_start.bat"; WorkingDir: "{app}"
-Name: "{group}\새 버전 확인"; Filename: "https://github.com/younsoop/LawCheckAI/releases"
+[InstallDelete]
+Type: files; Name: "{group}\새 버전 확인.url"
+Type: files; Name: "{group}\새 버전 확인.lnk"
 [Run]
 Filename: "{app}\LawCheckAI.exe"; Description: "LawCheck AI 실행"; Flags: nowait postinstall skipifsilent
 [Code]

@@ -33,6 +33,7 @@ $('rebuildWriting').onclick=()=>buildWriting(true);
 $('cancelWriting').onclick=()=>send('cancel');
 $('clearWriting').onclick=()=>send('clearWriting');
 $('openWritingFolder').onclick=()=>send('openWritingFolder');
+$('checkUpdate').onclick=()=>send('checkUpdate');
 $('localAiStatus').onclick=()=>send('localAiStatus');
 $('localAiRepair').onclick=()=>send('localAiRepair');
 $('saveProofreading').onclick=()=>send('saveProofreading',{ai:$('proofreadAi').checked,rules:$('userProofreadRules').value});

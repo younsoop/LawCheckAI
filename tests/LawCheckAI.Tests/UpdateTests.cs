@@ -1,0 +1,51 @@
+using LawCheckAI;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+public static class UpdateTests {
+    static void Assert(bool yes,string name){if(!yes)throw new Exception("FAIL "+name);Console.WriteLine("PASS "+name);}
+    static object Release(string tag,bool draft=false,bool preview=true,bool valid=true)=>new{
+        tag_name=tag,draft,prerelease=preview,body="변경 내역",published_at="2026-12-21",
+        assets=new[]{new{name="LawCheckAI_Setup.exe",state="uploaded",size=3,browser_download_url=(valid?"https://github.com/younsoop/LawCheckAI":"https://example.com")+"/releases/download/"+tag+"/LawCheckAI_Setup.exe"},new{name="SHA256SUMS.txt",state="uploaded",size=90,browser_download_url="https://github.com/younsoop/LawCheckAI/releases/download/"+tag+"/SHA256SUMS.txt"}}
+    };
+    static async Task Rejected(Func<Task> action,string name){try{await action();}catch(InvalidOperationException){Assert(true,name);return;}throw new Exception("FAIL "+name);}
+    public static async Task Run(){
+        var json=JsonSerializer.Serialize(new[]{Release("v0.5.9"),Release("v0.5.10"),Release("v9.0.0",true),Release("v7.0.0-beta")});
+        var release=UpdateClient.SelectRelease(json);
+        Assert(release.Version==new Version(0,5,10)&&release.Preview&&release.Ready&&release.Notes=="변경 내역","semantic version, draft excluded, preview notes");
+        Assert(UpdateClient.TagVersion("v0.5.01")==null&&UpdateClient.TagVersion("v0.5.4/../etc")==null,"unsafe tags rejected");
+        Assert(!UpdateClient.SelectRelease(JsonSerializer.Serialize(new[]{Release("v0.5.10",valid:false)})).Ready,"unexpected asset URL rejected");
+        Assert(UpdateClient.AllowedRedirect(new Uri("https://release-assets.githubusercontent.com/test"))&&!UpdateClient.AllowedRedirect(new Uri("https://github.com.evil.test/file"))&&!UpdateClient.AllowedRedirect(new Uri("http://github.com/file"))&&!UpdateClient.AllowedRedirect(new Uri("https://github.com:123/file")),"HTTPS trusted redirect restriction");
+        byte[] data=[1,2,3];string sha=Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+        var fake=new FakeHandler(json,sha,data);
+        using var http=new HttpClient(fake);var client=new UpdateClient(http);
+        var checkedRelease=await client.Check(CancellationToken.None);
+        var update=await client.Download(checkedRelease,null,CancellationToken.None);
+        try{Assert(File.ReadAllBytes(update.Path).SequenceEqual(data)&&update.Sha256==sha,"download size and SHA-256 verification");}
+        finally{UpdateClient.Discard(update);}
+        Assert(!File.Exists(update.Path),"discard removes verified package");
+        fake.Hash=new string('0',64);
+        await Rejected(async()=>{await client.Download(checkedRelease,null,CancellationToken.None);},"tampered package rejected");
+        fake.Hash=sha;fake.Redirect=true;
+        await Rejected(async()=>{await client.Download(checkedRelease,null,CancellationToken.None);},"untrusted redirect rejected before download");
+        fake.Redirect=false;
+        await Rejected(async()=>{await client.Download(checkedRelease with{AssetDigest=new string('a',64)},null,CancellationToken.None);},"API digest conflict rejected");
+        await Rejected(async()=>{await client.Download(checkedRelease with{Ready=false},null,CancellationToken.None);},"missing assets rejected");
+        bool duplicate=false;try{UpdateClient.SetupHash(sha+"  LawCheckAI_Setup.exe\n"+sha+"  LawCheckAI_Setup.exe");}catch(InvalidOperationException){duplicate=true;}
+        Assert(duplicate,"duplicate checksum rejected");
+    }
+    sealed class FakeHandler(string json,string hash,byte[] data):HttpMessageHandler {
+        public string Hash=hash;public bool Redirect;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct){
+            var uri=req.RequestUri!;HttpResponseMessage res=new(HttpStatusCode.OK);
+            if(uri.Host=="api.github.com")res.Content=new StringContent(json);
+            else if(uri.AbsolutePath.EndsWith("SHA256SUMS.txt"))res.Content=new StringContent(Hash+"  LawCheckAI_Setup.exe\n");
+            else if(Redirect){res.StatusCode=HttpStatusCode.Redirect;res.Headers.Location=new Uri("https://example.com/malicious.exe");}
+            else if(uri.Host=="github.com")res.Content=new ByteArrayContent(data);
+            else throw new Exception("Unexpected host");
+            return Task.FromResult(res);
+        }
+    }
+}

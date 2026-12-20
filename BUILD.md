@@ -132,3 +132,6 @@ v0.2.6: EXTERNAL_USE.md 참고. Node UI 모의 검사 및 XML 검사는 통과�
 ## v0.5.2
 - v0.5.2 릴리스: PowerShell JSON 테스트, Node 모의 루프백 API 테스트, UI 및 단위 테스트, Windows 설치/제거 스모크를 성공한 뒤 배포.
 - 복구 스크립트는 Setup과 portable publish에 포함.
+
+## v0.5.3
+- 업데이트 비교/다운로드/검증 모의 테스트와 설치 후 업데이트 도구 포함 여부 확인. RELEASE_NOTES.md 첫 줄을 릴리스 버전과 일치시켜야 자동 배포합니다.
