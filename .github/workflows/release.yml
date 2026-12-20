@@ -5,6 +5,8 @@ on:
     paths:
       - 'src/LawCheckAI/LawCheckAI.csproj'
       - '.github/workflows/release.yml'
+      - 'installer/**'
+      - 'tests/**'
   workflow_dispatch:
 
 permissions:

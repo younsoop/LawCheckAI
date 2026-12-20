@@ -309,7 +309,7 @@ Assert(Reviewer.SafeProofread("자료 3건을 확인합니다.","자료 4건을 
 var primaryKeywordFailure=await new Reviewer(new Settings{AiMode="law"},"","").Run("쳇근거_불법건축물, 원상복구","",true,CancellationToken.None);
 Assert(primaryKeywordFailure.Status=="조회 실패"&&primaryKeywordFailure.Candidates.Contains("원상회복")&&primaryKeywordFailure.Rewrite=="","new keyword lookup uses official-only route");
 var primaryNoAi=await new Reviewer(new Settings{AiMode="law"},"","").Run("쳇공문_","가상 일반 문장입니다.",true,CancellationToken.None);
-Assert(primaryNoAi.ProofreadStatus.Contains("미실행")&&primaryNoAi.Proofread=="","law-only honestly reports no proofreading AI");
+Assert(primaryNoAi.ProofreadStatus.Contains("AI 미사용")&&primaryNoAi.ProofreadStatus.Contains("로컬 규칙")&&primaryNoAi.Proofread=="","law-only honestly reports no proofreading AI");
 var proofreadNote=new Finding("판단 유보","일반 문장 검토","",[],[],Proofread:"오류를 확인합니다.",ProofreadStatus:"AI 교정 제안 · 법적 판단과 별도");
 Assert(ReviewBox.CanInsert(boxSettings,"쳇공문_",proofreadNote)&&ReviewBox.Create(proofreadNote,false).PlainText.Contains("맞춤법"),"separate correction suggestion box");
 Assert(!ReviewBox.CanInsert(boxSettings,"쳇전문_쳇공문_",proofreadNote),"whole document auto insertion still blocked");
