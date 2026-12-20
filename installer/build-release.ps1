@@ -1,0 +1,82 @@
+param([string]$OutputDirectory = '', [switch]$SmokeInstall)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $root 'dist\release' }
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+[xml]$project = Get-Content -Raw (Join-Path $root 'src\LawCheckAI\LawCheckAI.csproj')
+$version = [string]$project.Project.PropertyGroup.Version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid project version' }
+function Assert-Exit([string]$step) {
+    if ($LASTEXITCODE -ne 0) { throw "$step failed (exit $LASTEXITCODE)." }
+}
+$workspace = Join-Path ([IO.Path]::GetTempPath()) ('LawCheckAI-release-' + [guid]::NewGuid().ToString('N'))
+$publish = Join-Path $workspace 'LawCheckAI-win-x64'
+$tests = Join-Path $workspace 'tests'
+$source = Join-Path $workspace 'LawCheckAI'
+$assets = Join-Path $workspace 'assets'
+New-Item -ItemType Directory -Path $workspace,$source,$assets -Force | Out-Null
+Push-Location $root
+try {
+    Write-Host "Building LawCheck AI v$version"
+    & dotnet build 'tests/LawCheckAI.Tests/LawCheckAI.Tests.csproj' -c Release -o $tests -p:UseAppHost=false
+    Assert-Exit 'Unit test build'
+    & dotnet (Join-Path $tests 'LawCheckAI.Tests.dll')
+    Assert-Exit 'Unit tests'
+    & node 'tests/ui-mode-test.cjs'
+    Assert-Exit 'UI mock tests'
+    & dotnet publish 'src/LawCheckAI/LawCheckAI.csproj' -c Release -r win-x64 --self-contained true -o $publish -p:PublishSingleFile=false -p:UseAppHost=true
+    Assert-Exit 'Windows publish'
+    if (!(Test-Path (Join-Path $publish 'LawCheckAI.exe')) -or !(Test-Path (Join-Path $publish 'www/index.html'))) { throw 'Incomplete Windows publish' }
+    Copy-Item 'ollama_local_start.bat' $publish
+    Copy-Item 'FREE_MODE.md' $publish
+    Copy-Item 'INSTALL.md' $publish
+    $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+    if (!(Test-Path $iscc)) {
+        $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+        if (!$cmd) { throw 'Inno Setup 6 is required. Install from https://jrsoftware.org/isdl.php' }
+        $iscc = $cmd.Source
+    }
+    & $iscc "/DAppVersion=$version" "/DPublishDir=$publish" "/DOutputDir=$assets" (Join-Path $PSScriptRoot 'LawCheckAI.iss')
+    Assert-Exit 'Installer compilation'
+    $setup = Join-Path $assets 'LawCheckAI_Setup.exe'
+    if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Setup executable missing' }
+    if ($SmokeInstall) {
+        # On CI: install to a unique TEMP directory, with Ollama model download disabled.
+        # This smoke does not start the app or modify user settings and OC files.
+        $smoke = Join-Path $workspace 'smoke-install'
+        $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/MERGETASKS="!localai,!desktopicon"',"/DIR=`"$smoke`"" -PassThru -Wait
+        if ($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke 'LawCheckAI.exe')) -or !(Test-Path (Join-Path $smoke 'www/index.html'))) { throw "Installer smoke failed ($($p.ExitCode))" }
+        $uninstall = Get-ChildItem -LiteralPath $smoke -Filter 'unins*.exe' | Select-Object -First 1
+        if (!$uninstall) { throw 'Uninstaller missing' }
+        $p = Start-Process -FilePath $uninstall.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+        if ($p.ExitCode -ne 0 -or (Test-Path (Join-Path $smoke 'LawCheckAI.exe'))) { throw "Uninstall smoke failed ($($p.ExitCode))" }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($publish,(Join-Path $assets 'LawCheckAI-win-x64.zip'),[IO.Compression.CompressionLevel]::Optimal,$true)
+    # Explicit source list, never copy old tracked dist, bin/obj, personal settings or model files.
+    foreach ($file in Get-ChildItem -LiteralPath $root -File -Force) {
+        if ($file.Extension -in '.md','.bat' -or $file.Name -in '.gitignore','.gitattributes') { Copy-Item -LiteralPath $file.FullName -Destination $source }
+    }
+    foreach ($dir in 'src','tests','installer','.github') {
+        $from = Join-Path $root $dir
+        foreach ($file in Get-ChildItem -LiteralPath $from -File -Recurse -Force) {
+            $relative = $file.FullName.Substring($root.Length+1)
+            if ($relative -match '(^|[\\/])(bin|obj|dist|\.vs|\.git|node_modules)([\\/]|$)') { continue }
+            if ($file.Extension -notin '.cs','.csproj','.js','.cjs','.css','.html','.md','.ps1','.iss','.yml','.yaml','.py') { continue }
+            $dest = Join-Path $source $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $dest
+        }
+    }
+    [IO.Compression.ZipFile]::CreateFromDirectory($source,(Join-Path $assets "LawCheckAI_v${version}_Source.zip"),[IO.Compression.CompressionLevel]::Optimal,$true)
+    Get-ChildItem -LiteralPath $assets -File | Sort-Object Name | ForEach-Object {
+        $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $($_.Name)"
+    } | Set-Content -LiteralPath (Join-Path $assets 'SHA256SUMS.txt') -Encoding ascii
+    New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+    Copy-Item -Path (Join-Path $assets '*') -Destination $OutputDirectory -Force
+    Write-Host "Release files: $OutputDirectory"
+} finally {
+    Pop-Location
+    Remove-Item -LiteralPath $workspace -Recurse -Force -ErrorAction SilentlyContinue
+}

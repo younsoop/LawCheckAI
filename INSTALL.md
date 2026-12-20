@@ -1,0 +1,20 @@
+# LawCheck AI v0.5.1 설치 및 배포
+## 새 PC (Windows 10/11 x64)
+1. https://github.com/younsoop/LawCheckAI/releases 에서 최신 검증된 버전의 LawCheckAI_Setup.exe를 다운로드합니다. 비공개 저장소이므로 접근 권한이 있는 GitHub 계정 로그인이 필요합니다. v0.5.1은 프리릴리스(시험 배포)입니다.
+2. 설치 실행 전 이전 LawCheck AI를 트레이에서 종료합니다. 설치 경로 기본값은 %LOCALAPPDATA%\Programs\LawCheckAI입니다. 사용자 계정별 설치이며 공유 설정/인증값을 복사하지 않습니다.
+3. 설치 옵션에서 Ollama 로컬 AI 구성을 선택하면 WebView2 설치 여부 확인, Ollama 설치 및 qwen2.5:7b 모델 확인/다운로드를 진행합니다. 모델 약 4.7GB 및 인터넷 연결, 여유 공간이 필요합니다. Ollama가 필요 없으면 옵션을 해제합니다. **옵션 선택은 사용자 계정의 OLLAMA_NO_CLOUD=1, OLLAMA_HOST=127.0.0.1:11434 환경변수 설정을 포함합니다.** 기존 Ollama의 다른 사용에도 영향을 줄 수 있습니다.
+4. 이미 설치된 WebView2/Ollama/기본 모델은 다시 설치하지 않습니다. 실행 중인 Ollama 설정 변경이 필요하면 강제 종료하지 않고 트레이 종료 후 다시 시도하라는 안내를 표시합니다. 기존 Ollama 서버의 실제 클라우드 비활성화 여부는 로그에서 확인하십시오. 필요시 재시작합니다.
+5. winget이 없거나 설치가 차단되면 https://ollama.com/download/windows 에서 Ollama를 설치한 뒤 Setup을 다시 실행합니다. WebView2는 Microsoft 공식 서명이 확인된 파일만 실행합니다. 기관 보안 정책이 설치를 차단하면 관리자에게 문의하십시오. 우회하지 않습니다.
+6. LawCheck AI에서 법제처 OC 인증값 입력·저장, 지침 폴더와 공문 참고자료 폴더 지정, 필요한 색인 생성, Ollama 로컬 AI 모델 qwen2.5:7b 연결 확인을 수행합니다. 다른 PC에는 OC와 사용자 자료가 자동 복제되지 않습니다.
+7. 설치 완료 시 실행을 선택하면 검토 설정의 Windows 자동 시작 여부를 기존 값대로 적용합니다. 새 설정은 기본적으로 켜져 있습니다. 이후 tray 메뉴의 **새 버전 확인 (GitHub Releases)**에서 배포 페이지를 열 수 있습니다. 앱 자동 교체는 아직 지원하지 않아 Setup을 직접 실행합니다.
+8. 제거 프로그램은 앱 파일/바로가기 및 해당 설치 경로의 자동 시작 등록만 제거합니다. %LOCALAPPDATA%\LawCheckAI 데이터와 Ollama/모델/WebView2는 삭제하지 않습니다.
+
+## 배포 파일
+- LawCheckAI_Setup.exe: 온라인 통합 설치 (Ollama를 이미 사용하면 중복 설치하지 않음)
+- LawCheckAI-win-x64.zip: 독립 실행 폴더 (.NET 포함, 필요한 외부 런타임/AI 모델은 별도)
+- LawCheckAI_v0.5.1_Source.zip: 전체 소스 및 빌드 스크립트 (이전 dist 제외)
+- SHA256SUMS.txt: 파일별 SHA-256 해시. Windows PowerShell에서 Get-FileHash .\LawCheckAI_Setup.exe -Algorithm SHA256 으로 비교할 수 있습니다. 실행파일 자체는 코드서명 인증서로 서명되지 않은 시험 배포입니다. 보안 경고를 임의로 우회하지 마십시오.
+
+## 개발자/관리자
+Windows에서 .NET 8 SDK, Node.js, Inno Setup 6 (한국어 언어 파일 포함, 6.5 이상 권장) 설치 후 build_release.bat 실행. dist\release에 결과가 만들어집니다. installer/build-release.ps1 -SmokeInstall 옵션은 임시 폴더에 설치/제거를 검증하되 AI 선택 해제, 실제 문서/OC 및 앱 실행 검증은 하지 않습니다.
+GitHub Actions의 Windows installer and release 워크플로는 main의 csproj 버전 변경 또는 수동 Run workflow에서 Windows 단위 테스트, UI 모의 테스트, exe 게시, Inno Setup 컴파일, 설치/제거 스모크를 성공한 뒤에만 동일 버전 태그 및 프리릴리스를 생성합니다. 기존 릴리스 덮어쓰기 금지. 저장소 비공개 유지.

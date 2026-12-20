@@ -123,3 +123,8 @@ v0.2.6: EXTERNAL_USE.md 참고. Node UI 모의 검사 및 XML 검사는 통과�
 3. 낫표 없는 정확한 제8조제3항 인용, 존재하지 않는 항, 존재하지만 직접 근거가 아닌 제25조 인용을 따로 비교.
 4. AI의 조항별 응답이 누락되거나 제공 원문과 발췌가 불일치하면 적합으로 통과하지 않는지 확인.
 5. Windows 실제 프로그램, 법제처 API, 로컬 AI 테스트는 사용자 PC에서 실행 필요.
+
+## v0.5.1 배포 빌드
+- build_release.bat 또는 PowerShell에서 .\installer\build-release.ps1 실행.
+- GitHub Actions windows-2022에서 단위 테스트, UI 모의 테스트, self-contained publish, Inno Setup 컴파일, 로컬 AI 미선택 임시 설치/제거 스모크 후 프리릴리스.
+- 실제 사용자 계정에서 Ollama/모델 신규 설치, 기존 설치 재사용, WebView2 누락, 기존 OC/설정/색인 보존, 트레이 자동 시작, 제거 및 재설치 확인 필요.
