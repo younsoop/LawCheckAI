@@ -43,14 +43,37 @@ public static class Commands {
         if(Regex.IsMatch(s,@"(?:법|법률|시행령|시행규칙|조례|규칙|고시)$") && s.Length<100 && !s.Contains('.'))return new(s);
         return null;
     }
-    // Only extract explicitly quoted law names, never transmit arbitrary document text as a law search.
-    public static List<Citation> ExtractCitations(string text) {
-        var refs=new List<Citation>();
-        foreach(Match m in Regex.Matches(text,@"「(?<n>[^」\r\n]{2,100})」\s*(?<a>제?\s*\d+\s*조(?:\s*의\s*\d+)?(?:\s*제?\s*\d+\s*항)?(?:\s*제?\s*\d+\s*호)?(?:\s*[가-하]\s*목)?)?")) {
-            var a=Cite(m.Groups["n"].Value.Trim()+" "+m.Groups["a"].Value.Trim());
-            if(a!=null)refs.Add(a);
+    // Unquoted names are matched only against a controlled public legal-title list.
+    // Never infer an arbitrary preceding phrase as a law name or send that text to the API.
+    static readonly string[] PublicLawNames=[
+        "국민기초생활 보장법","기초생활보장법","사회보장급여의 이용ㆍ제공 및 수급권자 발굴에 관한 법률",
+        "사회보장급여법","기초연금법","장애인연금법","의료급여법","주거급여법","한부모가족지원법","긴급복지지원법",
+        "장애인복지법","사회복지사업법","건축법","국토의 계획 및 이용에 관한 법률","국토계획법","행정절차법","개인정보 보호법",
+        "행정기본법","행정대집행법","지방자치법","공유재산 및 물품 관리법","도로법","농지법","산지관리법","폐기물관리법"
+    ];
+    const string ArticlePattern=@"제?\s*\d+\s*조(?:\s*의\s*\d+)?(?:\s*제?\s*\d+\s*항)?(?:\s*제?\s*\d+\s*호)?(?:\s*[가-하]\s*목)?";
+    static readonly Regex QuotedLaw=new(@"「(?<n>[^」\r\n]{2,100})」\s*(?<a>"+ArticlePattern+@")?");
+    static readonly Regex PlainLaw=new(@"(?<![가-힣])(?<n>"+string.Join("|",PublicLawNames
+        .SelectMany(n=>new[]{n,n+" 시행령",n+" 시행규칙"}).Distinct().OrderByDescending(n=>Normalize(n).Length)
+        .Select(n=>string.Join(@"[ \t]*",Normalize(n).Select(ch=>ch=='ㆍ'?"[ㆍ·・]":Regex.Escape(ch.ToString())))))+@")\s*(?<a>"+ArticlePattern+@")");
+    static List<(Citation Ref,int Start,int End)> CitationSpans(string text){
+        var spans=new List<(Citation Ref,int Start,int End)>();
+        void Collect(Regex regex){
+            foreach(Match m in regex.Matches(text)){
+                if(spans.Any(s=>m.Index<s.End&&m.Index+m.Length>s.Start))continue;
+                var a=Cite(m.Groups["n"].Value.Trim()+" "+m.Groups["a"].Value.Trim());
+                if(a!=null)spans.Add((a,m.Index,m.Index+m.Length));
+            }
         }
-        return refs.Distinct().Take(10).ToList();
+        Collect(QuotedLaw);Collect(PlainLaw);
+        return spans.OrderBy(s=>s.Start).ToList();
+    }
+    public static List<Citation> ExtractCitations(string text)=>CitationSpans(text).Select(s=>s.Ref)
+        .GroupBy(c=>Normalize(c.Label)).Select(g=>g.First()).ToList();
+    public static bool HasUnresolvedCitation(string text){
+        var spans=CitationSpans(text);
+        return Regex.Matches(text,@"(?<!\d)제?\s*\d+\s*조(?=\s|제|의|\d|에|에따라|에의거|부터|까지|[,.;)]|$)")
+            .Any(m=>!spans.Any(s=>m.Index>=s.Start&&m.Index+m.Length<=s.End));
     }
     public static string Normalize(string s)=>Regex.Replace(s,@"[\s「」]","").Replace('·','ㆍ').Replace('・','ㆍ').Replace('•','ㆍ');
     public static string ArticleCode(string article) {

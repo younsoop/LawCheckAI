@@ -22,6 +22,28 @@ Assert(Settings.SafeMode("unknown")=="local"&&Settings.SafeMode("openai")=="open
 Assert(AiClient.IsLocalModelName("qwen2.5:7b")&&!AiClient.IsLocalModelName("gpt-oss:120b-cloud")&&!AiClient.IsLocalModelName("https://server/model"),"local model guard");
 Assert(Commands.ExtractCitations("「사회보장급여의 이용·제공 및 수급권자 발굴에 관한 법률」 제19조에 의거").Single().Article=="19조","extract explicit document citation");
 Assert(Commands.ExtractCitations("법령 관련 문서").Count==0,"do not guess citations offline");
+const string wrongBenefitCitation="국민기초생활보장법 제25조2항에 따라 국민기초생활보장 수급자의 소득인정액 및 생계급여 선정기준을 고려하여 생계급여 지급액을 결정하고자 합니다.";
+var capturedBadCitation=Commands.ExtractCitations(wrongBenefitCitation).Single();
+Assert(capturedBadCitation.Name=="국민기초생활보장법"&&capturedBadCitation.Article=="25조"&&capturedBadCitation.Paragraph=="2","unquoted law and compact paragraph extraction");
+Assert(!Commands.HasUnresolvedCitation(wrongBenefitCitation)&&Commands.HasUnresolvedCitation("가상의 미등록법 제25조제2항에 따라 처리합니다."),"unresolved unquoted citation cannot pass silently");
+Assert(Commands.ExtractCitations("기초생활보장법 제8조제3항 및 건축법 제79조제1항에 따라").Count==2,"multiple explicit law names");
+Assert(ReviewHints.Candidates(wrongBenefitCitation).Any(x=>x.Name==ReviewHints.Basic&&x.Article=="8조"&&x.Paragraph=="3"),"livelihood amount candidate exact paragraph");
+var surveyFixture=System.Xml.Linq.XDocument.Parse("<법령><조문단위><조문번호>25</조문번호><조문내용>제25조(조사 결과의 통보 등) 조사한 내용을 통보한다. 가상 테스트 원문.</조문내용></조문단위></법령>");
+var surveyHit=new LawHit(ReviewHints.Basic,"synthetic-audit","eflaw","20200101","","");
+var surveyEvidence=LawApi.ParseArticles(surveyFixture,surveyHit,new Citation(ReviewHints.Basic,"25조")).Single() with{Id="S99"};
+Assert(ReviewHints.IsSurveyNoticeNotPayment(surveyEvidence)&&ReviewHints.IsLivelihoodAmountInquiry(wrongBenefitCitation),"actual text survey notice is not direct payment amount basis");
+bool exactSurveyMissing=false;
+try{LawApi.ParseArticles(surveyFixture,surveyHit,capturedBadCitation);}catch(InvalidOperationException){exactSurveyMissing=true;}
+Assert(exactSurveyMissing,"missing exact second paragraph must not fall back to parent article");
+var rejectedAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.Parse("{\"citationChecks\":[{\"id\":\"S99\",\"verdict\":\"부적합\",\"reason\":\"조사 결과 통보와 지급액 산정은 다름\",\"quote\":\"조사한 내용을 통보한다\"}]}").RootElement,[surveyEvidence]);
+var incompleteAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.Parse("{\"status\":\"적합\",\"sourceIds\":[\"S99\"]}").RootElement,[surveyEvidence]);
+var falseQuoteAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.Parse("{\"citationChecks\":[{\"id\":\"S99\",\"verdict\":\"직접 관련\",\"reason\":\"급여액 산정\",\"quote\":\"생계급여 지급액을 정한다\"}]}").RootElement,[surveyEvidence]);
+Assert(rejectedAudit.Complete&&rejectedAudit.Rejected&&!incompleteAudit.Complete&&!falseQuoteAudit.Complete,"per-citation semantic judgment required, regardless of global status");
+var invalidCitationResult=await new Reviewer(new Settings{AiMode="law"},"","").Run("쳇공문_",wrongBenefitCitation,true,CancellationToken.None);
+Assert(invalidCitationResult.BlockLegalDraft&&invalidCitationResult.Summary.Contains("제25조제2항")&&invalidCitationResult.RecommendedDraft==""&&invalidCitationResult.Rewrite=="","unverified existing citation is prominently reported and not recycled as draft");
+var invalidGroundsResult=await new Reviewer(new Settings{AiMode="law"},"","").Run("쳇근거_",wrongBenefitCitation,true,CancellationToken.None);
+Assert(invalidGroundsResult.BlockLegalDraft&&invalidGroundsResult.Summary.Contains("제25조제2항"),"grounds command enforces existing citation audit");
+
 Assert(AiClient.ErrorMessage(429,"{\"error\":{\"code\":\"insufficient_quota\"}}",false).Contains("크레딧"),"quota diagnostic");
 Assert(AiClient.ErrorMessage(429,"{\"error\":{\"code\":\"rate_limit_exceeded\"}}",false).Contains("속도"),"rate diagnostic");
 var lawResult=await new Reviewer(new Settings{AiMode="law"},"","").Run("쳇_","일반 검토 문장",false,CancellationToken.None);

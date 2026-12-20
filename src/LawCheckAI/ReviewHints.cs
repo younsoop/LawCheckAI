@@ -18,8 +18,23 @@ public static class ReviewHints {
         var n=Commands.Normalize(doc);
         return new[]{"불법건축","위반건축물","무허가건축","무신고건축","불법증축","무단증축","무단용도변경"}.Any(n.Contains);
     }
+    public static bool IsLivelihoodAmountInquiry(string doc){
+        var n=Commands.Normalize(doc);
+        return n.Contains("생계급여")&&n.Contains("소득인정액")&&
+            (n.Contains("선정기준")||n.Contains("지급액")||n.Contains("급여액"));
+    }
+    public static bool IsSurveyNoticeNotPayment(Evidence e){
+        var c=Commands.Cite(e.Label);
+        if(c==null||Commands.Normalize(c.Name)!=Commands.Normalize(Basic)||c.Article!="25조")return false;
+        var n=Commands.Normalize(e.Text);
+        return n.Contains("조사")&&n.Contains("통보")&&!n.Contains("생계급여")&&!n.Contains("급여액");
+    }
     public static List<Citation> Candidates(string doc){
         var refs=new List<Citation>();
+        // Reviewed candidate provisions for the specific livelihood-payment context.
+        // Every exact paragraph must still be verified through the current official API.
+        if(IsLivelihoodAmountInquiry(doc))
+            refs.AddRange([new(Basic,"8조","2"),new(Basic,"8조","3")]);
         if(IsCorrectionInquiry(doc))refs.AddRange([new(Basic,"23조","2"),new(Basic,"22조","4"),new(Social,"19조","2"),new(Social,"7조","4")]);
         if(IsBuildingInquiry(doc))refs.AddRange([new("건축법","79조"),new("건축법","80조"),new("건축법","11조"),new("건축법","14조")]);
         var n=Commands.Normalize(doc);

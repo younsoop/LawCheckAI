@@ -49,6 +49,7 @@ public static class ReviewBox {
         if(!settings.ExternalAutoReview||settings.ExternalOutput!="insert"||(settings.AiMode is not ("local" or "law"))||c.Scope!="paragraph"||!CanCopy(f))return false;
         // Explicitly labeled failure notes are review observations, not legal grounds or revised wording.
         if(IsIncompleteNote(f))return true;
+        if(f.BlockLegalDraft&&f.Rewrite==""&&f.RecommendedDraft==""&&f.Proofread==""&&f.ManualPrompt==""&&f.Summary!=""&&f.Status is ("보완 권고" or "판단 유보")&&!f.Warnings.Any(w=>w.Contains("AI 응답에 검증되지 않은 출처")||w.Contains("AI 검토:")))return true;
         // Explicit request for an official wording draft: permit the labeled
         // observation box even when legal review could not start. Never
         // bypass invalid source-ID checks or insert an unchecked legal rewrite.

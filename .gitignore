@@ -399,3 +399,9 @@ FodyWeavers.xsd
 
 # JetBrains Rider
 *.sln.iml
+
+# LawCheckAI local builds and environment files
+bin/
+obj/
+dist/
+.env
