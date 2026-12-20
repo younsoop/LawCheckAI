@@ -77,6 +77,38 @@ jobs:
           gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "LawCheck AI $tag" --notes-file $notesPath --prerelease
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed' }
 
+      - name: Publish static update manifest after release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $tag = "v$env:VERSION"
+          $setup = Get-Item "$env:RUNNER_TEMP\LawCheckAI-release\LawCheckAI_Setup.exe"
+          $sha = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $raw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Release metadata query failed' }
+          $release = ($raw -join "`n") | ConvertFrom-Json
+          $asset = @($release.assets | Where-Object { $_.name -eq 'LawCheckAI_Setup.exe' -and $_.state -eq 'uploaded' })
+          $sums = @($release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' -and $_.state -eq 'uploaded' })
+          if ($release.draft -or $release.tag_name -ne $tag -or $asset.Count -ne 1 -or $sums.Count -ne 1 -or $asset[0].size -ne $setup.Length) { throw 'Published asset verification failed' }
+          if ($asset[0].digest -and $asset[0].digest -ne "sha256:$sha") { throw 'Published digest mismatch' }
+          $manifest = [ordered]@{
+            schema = 1; repository = $env:GITHUB_REPOSITORY; tag = $tag
+            prerelease = [bool]$release.prerelease; published = $release.published_at
+            notes = $release.body; setupBytes = $setup.Length; sha256 = $sha
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath 'update-manifest.json' -Encoding utf8
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- update-manifest.json
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest staging failed' }
+          git commit -m "Publish update manifest $tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest commit failed' }
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest publish failed (branch changed or write access restricted)' }
+
       - name: Upload optional build artifacts
         continue-on-error: true
         uses: actions/upload-artifact@v4

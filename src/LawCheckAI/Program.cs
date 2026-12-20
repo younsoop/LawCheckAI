@@ -117,7 +117,7 @@ public sealed class MainWindow:Forms.Form {
         if(!File.Exists(helper)){Forms.MessageBox.Show("업데이트 도구가 없습니다. 최신 통합 설치 프로그램으로 업데이트하세요.");return;}
         updating=true;popup?.Hide();ShowWindow();
         try{
-            var version=typeof(Program).Assembly.GetName().Version??new Version(0,5,3);
+            var version=typeof(Program).Assembly.GetName().Version??new Version(0,5,4);
             using var dialog=new UpdateDialog(version);
             if(dialog.ShowDialog(this)!=Forms.DialogResult.OK||dialog.Result==null)return;
             var package=dialog.Result;
@@ -134,7 +134,7 @@ public sealed class MainWindow:Forms.Form {
     public MainWindow(bool startInTray=false){
         startHidden=startInTray;
         if(startHidden){Opacity=0;ShowInTaskbar=false;}
-        LoadOc();Text="LawCheck AI 0.5.3";Width=1100;Height=820;MinimumSize=new(800,600);StartPosition=Forms.FormStartPosition.CenterScreen;
+        LoadOc();Text="LawCheck AI 0.5.4";Width=1100;Height=820;MinimumSize=new(800,600);StartPosition=Forms.FormStartPosition.CenterScreen;
         Controls.Add(web);
         tray=new(){Icon=System.Drawing.SystemIcons.Information,Visible=true,Text="LawCheck AI"};
         var menu=new Forms.ContextMenuStrip();menu.Items.Add("열기",null,(_,_)=>ShowWindow());menu.Items.Add("새 버전 확인 및 업데이트",null,(_,_)=>CheckUpdate());menu.Items.Add("Ollama 상태 확인 (기본 모델)",null,(_,_)=>LocalAiTool(false));menu.Items.Add("Ollama 설치 및 복구",null,(_,_)=>LocalAiTool(true));menu.Items.Add("단축키 등록 상태",null,(_,_)=>{ShowWindow();SendHotkeyStatus();});menu.Items.Add("최근 검토사항 박스 복사",null,(_,_)=>CopyRecentBox());menu.Items.Add("문자 테두리 박스 복사",null,(_,_)=>CopyRecentBox("text"));menu.Items.Add("Excel용 검토사항 복사",null,(_,_)=>CopyRecentBox("excel-html"));menu.Items.Add("최근 자동 붙여넣기 상태",null,(_,_)=>Forms.MessageBox.Show(lastInsertStatus,"LawCheck AI · 자동 붙여넣기 상태",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Information));menu.Items.Add("검증 취소",null,(_,_)=>cancellation?.Cancel());menu.Items.Add("종료",null,(_,_)=>{if(updating)return;exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();

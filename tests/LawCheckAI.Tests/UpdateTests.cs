@@ -22,6 +22,19 @@ public static class UpdateTests {
         var fake=new FakeHandler(json,sha,data);
         using var http=new HttpClient(fake);var client=new UpdateClient(http);
         var checkedRelease=await client.Check(CancellationToken.None);
+        Assert(fake.RawCalls==1&&fake.ApiCalls==1,"API fallback when static manifest missing");
+        fake.Manifest=JsonSerializer.Serialize(new{schema=1,repository="younsoop/LawCheckAI",tag="v0.5.10",prerelease=true,published="2026-12-21",notes="정적 정보",setupBytes=3,sha256=sha});
+        fake.ApiCode=HttpStatusCode.Forbidden;
+        var staticRelease=await client.Check(CancellationToken.None);
+        Assert(staticRelease.Version==checkedRelease.Version&&staticRelease.AssetDigest==sha&&staticRelease.Notes=="정적 정보"&&fake.ApiCalls==1,"static update works without REST API, including 403 scenario");
+        fake.Manifest="{\"schema\":99}";
+        fake.ApiCode=HttpStatusCode.OK;
+        Assert((await client.Check(CancellationToken.None)).Version==checkedRelease.Version&&fake.ApiCalls==2,"invalid manifest falls back to API");
+        fake.Manifest=null;fake.ApiCode=HttpStatusCode.Forbidden;
+        bool denied=false;try{await client.Check(CancellationToken.None);}catch(InvalidOperationException ex){denied=ex.Message.Contains("HTTP 403")&&ex.Message.Contains("HTTP 404");}
+        Assert(denied,"both channels denied show separate diagnostic statuses");
+        fake.ApiCode=HttpStatusCode.OK;
+
         var update=await client.Download(checkedRelease,null,CancellationToken.None);
         try{Assert(File.ReadAllBytes(update.Path).SequenceEqual(data)&&update.Sha256==sha,"download size and SHA-256 verification");}
         finally{UpdateClient.Discard(update);}
@@ -37,10 +50,11 @@ public static class UpdateTests {
         Assert(duplicate,"duplicate checksum rejected");
     }
     sealed class FakeHandler(string json,string hash,byte[] data):HttpMessageHandler {
-        public string Hash=hash;public bool Redirect;
+        public string Hash=hash;public bool Redirect;public string? Manifest;public HttpStatusCode ApiCode=HttpStatusCode.OK;public int RawCalls,ApiCalls;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct){
             var uri=req.RequestUri!;HttpResponseMessage res=new(HttpStatusCode.OK);
-            if(uri.Host=="api.github.com")res.Content=new StringContent(json);
+            if(uri.Host=="raw.githubusercontent.com"){RawCalls++;if(Manifest==null){res.StatusCode=HttpStatusCode.NotFound;res.Content=new StringContent("");}else res.Content=new StringContent(Manifest);}
+            else if(uri.Host=="api.github.com"){ApiCalls++;res.StatusCode=ApiCode;res.Content=new StringContent(json);}
             else if(uri.AbsolutePath.EndsWith("SHA256SUMS.txt"))res.Content=new StringContent(Hash+"  LawCheckAI_Setup.exe\n");
             else if(Redirect){res.StatusCode=HttpStatusCode.Redirect;res.Headers.Location=new Uri("https://example.com/malicious.exe");}
             else if(uri.Host=="github.com")res.Content=new ByteArrayContent(data);

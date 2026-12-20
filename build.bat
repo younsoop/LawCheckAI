@@ -28,7 +28,7 @@ if errorlevel 1 (
     goto fail
 )
 echo Build complete: "%CD%\%FINAL%\LawCheckAI.exe"
-echo Expected window title: LawCheck AI 0.5.3
+echo Expected window title: LawCheck AI 0.5.4
 echo If the old version is still running, exit it from the system tray first.
 pause
 exit /b 0

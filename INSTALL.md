@@ -1,4 +1,4 @@
-# LawCheck AI v0.5.3 설치 및 배포
+# LawCheck AI v0.5.4 설치 및 배포
 ## 새 PC (Windows 10/11 x64)
 1. https://github.com/younsoop/LawCheckAI/releases 에서 최신 검증된 버전의 LawCheckAI_Setup.exe를 다운로드합니다. 공개 저장소에서는 로그인 없이 다운로드할 수 있습니다. v0.5.3은 프리릴리스(시험 배포)입니다.
 2. 설치 실행 전 이전 LawCheck AI를 트레이에서 종료합니다. 설치 경로 기본값은 %LOCALAPPDATA%\Programs\LawCheckAI입니다. 사용자 계정별 설치이며 공유 설정/인증값을 복사하지 않습니다.
@@ -12,7 +12,7 @@
 ## 배포 파일
 - LawCheckAI_Setup.exe: 온라인 통합 설치 (Ollama를 이미 사용하면 중복 설치하지 않음)
 - LawCheckAI-win-x64.zip: 독립 실행 폴더 (.NET 포함, 필요한 외부 런타임/AI 모델은 별도)
-- LawCheckAI_v0.5.3_Source.zip: 전체 소스 및 빌드 스크립트 (이전 dist 제외)
+- LawCheckAI_v0.5.4_Source.zip: 전체 소스 및 빌드 스크립트 (이전 dist 제외)
 - SHA256SUMS.txt: 파일별 SHA-256 해시. Windows PowerShell에서 Get-FileHash .\LawCheckAI_Setup.exe -Algorithm SHA256 으로 비교할 수 있습니다. 실행파일 자체는 코드서명 인증서로 서명되지 않은 시험 배포입니다. 보안 경고를 임의로 우회하지 마십시오.
 
 ## 개발자/관리자
@@ -33,3 +33,6 @@ GitHub Actions의 Windows installer and release 워크플로는 main의 csproj �
 - 취소·검증 실패 시 설치하지 않습니다. 설치 시작을 승인하면 작업 중인 문안을 먼저 저장한 뒤 앱이 종료되고, 별도 도구가 설치파일 해시를 다시 검사하고 설치 마법사를 실행합니다. 무설치판이면 정규 설치로 전환합니다. Ollama 재설치 옵션은 업데이트 시 기본 해제합니다.
 - v0.5.2 이하에서는 최신 Setup을 최초 한 번 직접 설치해야 내부 업데이트 기능을 사용할 수 있습니다.
 - 새 버전 배포 전에 RELEASE_NOTES.md의 첫 줄 버전과 변경 내역을 수정하세요.
+
+## v0.5.4 업데이트 조회 오류
+GitHub API 403 등 오류를 줄이기 위해 공개 update-manifest.json을 우선 조회하고 실패 시 Releases API를 사용합니다. 두 경로의 오류를 구분 표시하며 필요하면 다시 확인 또는 수동 배포 페이지를 선택할 수 있습니다. 기존 SHA-256 이중 검증과 설치 승인 절차는 유지합니다. v0.5.3에서 403 오류가 발생했다면 v0.5.4를 직접 설치해야 합니다. 기관 정책에 의해 두 경로가 제한되는 경우 보안 관리자에게 문의하세요.

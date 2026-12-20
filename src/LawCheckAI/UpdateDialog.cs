@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Forms=System.Windows.Forms;
@@ -13,6 +14,8 @@ public sealed class UpdateDialog:Forms.Form {
     readonly Forms.ProgressBar progress=new(){Dock=Forms.DockStyle.Fill,Visible=false};
     readonly Forms.Button install=new(){Text="업데이트 설치",AutoSize=true,Enabled=false};
     readonly Forms.Button close=new(){Text="닫기",AutoSize=true};
+    readonly Forms.Button retry=new(){Text="다시 확인",AutoSize=true,Visible=false};
+    readonly Forms.Button manual=new(){Text="배포 페이지 열기",AutoSize=true,Visible=false};
     readonly CancellationTokenSource cts=new();
     UpdateRelease? release;bool running,closingRequested;
     public VerifiedUpdate? Result{get;private set;}
@@ -27,15 +30,17 @@ public sealed class UpdateDialog:Forms.Form {
         versions.Font=new Font(Font,FontStyle.Bold);versions.Margin=new Forms.Padding(3,0,3,8);
         status.Margin=new Forms.Padding(3,0,3,12);
         var buttons=new Forms.FlowLayoutPanel{Dock=Forms.DockStyle.Fill,AutoSize=true,FlowDirection=Forms.FlowDirection.RightToLeft,Padding=new Forms.Padding(0,10,0,0)};
-        buttons.Controls.Add(close);buttons.Controls.Add(install);
+        buttons.Controls.Add(close);buttons.Controls.Add(install);buttons.Controls.Add(retry);buttons.Controls.Add(manual);
         layout.Controls.Add(versions,0,0);layout.Controls.Add(status,0,1);layout.Controls.Add(notes,0,2);layout.Controls.Add(progress,0,3);layout.Controls.Add(buttons,0,4);Controls.Add(layout);
         close.Click+=(_,_)=>Close();install.Click+=async(_,_)=>await Download();
+        retry.Click+=async(_,_)=>await Check();
+        manual.Click+=(_,_)=>{try{Process.Start(new ProcessStartInfo("https://github.com/younsoop/LawCheckAI/releases"){UseShellExecute=true});}catch{Forms.MessageBox.Show(this,"브라우저를 열지 못했습니다.");}};
         Shown+=async(_,_)=>await Check();
         FormClosing+=(_,e)=>{if(running){e.Cancel=true;closingRequested=true;cts.Cancel();status.Text="작업 취소 중…";}};
         FormClosed+=(_,_)=>cts.Dispose();
     }
     async Task Check(){
-        running=true;versions.Text=$"현재 버전  {current}     ·     최신 버전 확인 중";
+        if(running)return;running=true;install.Enabled=false;retry.Visible=false;manual.Visible=false;notes.Clear();status.Text="버전 정보 확인 중…";versions.Text=$"현재 버전  {current}     ·     최신 버전 확인 중";
         try{
             release=await client.Check(cts.Token);
             versions.Text=$"현재 버전  {current}     ·     배포 버전  {release.Version}";
@@ -44,7 +49,11 @@ public sealed class UpdateDialog:Forms.Form {
             notes.Text=(release.Preview?"[시험 배포]\r\n":"[정식 배포]\r\n")+(string.IsNullOrWhiteSpace(release.Notes)?"등록된 변경 내역이 없습니다.":release.Notes.Replace("\n","\r\n"));
             install.Enabled=release.Ready&&release.Version>current;
         }catch(OperationCanceledException){status.Text=cts.IsCancellationRequested?"취소했습니다.":"버전 확인 시간이 초과되었습니다.";}
-        catch(Exception ex){status.Text="버전 확인 실패";notes.Text=ex is InvalidOperationException?ex.Message:"인터넷 연결 또는 GitHub 접근 정책을 확인하세요.";}
+        catch(Exception ex){
+            status.Text="버전 확인 실패";versions.Text=$"현재 버전  {current}     ·     최신 버전 확인 불가";
+            notes.Text=ex is InvalidOperationException?ex.Message.Replace("\n","\r\n"):"인터넷 연결 또는 GitHub 접근 정책을 확인하세요.";
+            retry.Visible=true;manual.Visible=true;
+        }
         finally{running=false;if(closingRequested)Close();}
     }
     async Task Download(){
@@ -60,7 +69,7 @@ public sealed class UpdateDialog:Forms.Form {
             }
             UpdateClient.Discard(downloaded);status.Text="설치를 취소했습니다. 현재 버전을 유지합니다.";
         }catch(OperationCanceledException){status.Text=cts.IsCancellationRequested?"다운로드 취소":"다운로드 시간이 초과되었습니다.";}
-        catch(Exception ex){status.Text="업데이트 다운로드 실패";notes.Text=(ex is InvalidOperationException?ex.Message:"인터넷 연결, 저장 공간 또는 보안 정책을 확인하세요.")+"\r\n\r\n기존 버전은 변경되지 않았습니다.";}
+        catch(Exception ex){status.Text="업데이트 다운로드 실패";manual.Visible=true;notes.Text=(ex is InvalidOperationException?ex.Message:"인터넷 연결, 저장 공간 또는 보안 정책을 확인하세요.")+"\r\n\r\n기존 버전은 변경되지 않았습니다.";}
         finally{running=false;if(!IsDisposed){close.Text="닫기";progress.Visible=false;install.Enabled=!closingRequested&&release.Ready&&release.Version>current;}if(closingRequested&&!IsDisposed)Close();}
     }
 }

@@ -16,6 +16,8 @@ public sealed record UpdateRelease(Version Version,string Tag,bool Preview,strin
 public sealed record VerifiedUpdate(string Path,string Sha256);
 public sealed class UpdateClient {
     const string Repo="younsoop/LawCheckAI";
+    static readonly Uri ManifestUri=new($"https://raw.githubusercontent.com/{Repo}/main/update-manifest.json");
+    static readonly Uri ReleasesUri=new($"https://api.github.com/repos/{Repo}/releases?per_page=100");
     public const string SetupName="LawCheckAI_Setup.exe";
     const long MaxSetup=250L*1024*1024;
     static readonly HttpClient Shared=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=Timeout.InfiniteTimeSpan};
@@ -51,21 +53,37 @@ public sealed class UpdateClient {
         }
         return list.OrderByDescending(e=>e.Version).FirstOrDefault()??throw new InvalidOperationException("공개 배포 버전을 찾을 수 없습니다.");
     }
+    public static UpdateRelease SelectManifest(string json){
+        using var doc=JsonDocument.Parse(json);var e=doc.RootElement;
+        if(e.ValueKind!=JsonValueKind.Object||!e.TryGetProperty("schema",out var schema)||schema.ValueKind!=JsonValueKind.Number||!schema.TryGetInt32(out var n)||n!=1||Str(e,"repository")!=Repo)
+            throw new InvalidOperationException("업데이트 정보 형식 또는 저장소가 다릅니다.");
+        var tag=Str(e,"tag");var version=TagVersion(tag);var sha=Str(e,"sha256");
+        if(version==null||!Regex.IsMatch(sha,@"^[0-9a-fA-F]{64}$")||!e.TryGetProperty("setupBytes",out var len)||len.ValueKind!=JsonValueKind.Number||!len.TryGetInt64(out var size)||size<=0||size>MaxSetup||
+           !e.TryGetProperty("prerelease",out var preview)||preview.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidOperationException("업데이트 파일의 버전 또는 검증 정보가 올바르지 않습니다.");
+        return new(version,tag,preview.GetBoolean(),Plain(Str(e,"notes")),Str(e,"published"),size,sha.ToLowerInvariant(),true);
+    }
     public static bool AllowedRedirect(Uri uri)=>uri.IsAbsoluteUri&&uri.Scheme=="https"&&uri.IsDefaultPort&&uri.UserInfo==""&&
         uri.Host is "github.com" or "api.github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com" or "github-releases.githubusercontent.com";
     async Task<HttpResponseMessage> Open(Uri uri,CancellationToken ct,bool asset){
         for(int i=0;i<6;i++){
-            if(!AllowedRedirect(uri))throw new InvalidOperationException("허용되지 않은 다운로드 주소입니다.");
+            if(!AllowedRedirect(uri)&&!( !asset&&uri==ManifestUri))throw new InvalidOperationException("허용되지 않은 다운로드 주소입니다.");
             using var request=new HttpRequestMessage(HttpMethod.Get,uri);
             request.Headers.UserAgent.ParseAdd("LawCheckAI-Updater/1.0");
-            request.Headers.Accept.ParseAdd(asset?"application/octet-stream":"application/vnd.github+json");
+            request.Headers.Accept.ParseAdd(asset?"application/octet-stream":uri==ManifestUri?"application/json":"application/vnd.github+json");
+            if(!asset)request.Headers.CacheControl=new System.Net.Http.Headers.CacheControlHeaderValue{NoCache=true};
             var res=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
             if((int)res.StatusCode is 301 or 302 or 303 or 307 or 308){
                 var next=res.Headers.Location;res.Dispose();
                 if(next==null||!asset)throw new InvalidOperationException("배포 정보 주소가 변경되었습니다.");
                 uri=next.IsAbsoluteUri?next:new Uri(uri,next);continue;
             }
-            if(!res.IsSuccessStatusCode){int code=(int)res.StatusCode;res.Dispose();throw new InvalidOperationException($"GitHub 응답 오류 ({code}). 인터넷 연결 및 접근 정책을 확인하세요.");}
+            if(!res.IsSuccessStatusCode){
+                int code=(int)res.StatusCode;
+                bool rate=res.Headers.TryGetValues("X-RateLimit-Remaining",out var remaining)&&remaining.Contains("0");
+                res.Dispose();
+                throw new InvalidOperationException($"{uri.Host} HTTP {code}"+(rate?" · API 요청 한도 소진":""));
+            }
             return res;
         }
         throw new InvalidOperationException("다운로드 주소 이동 횟수 초과");
@@ -78,10 +96,32 @@ public sealed class UpdateClient {
         int n;while((n=await input.ReadAsync(buf,ct))>0){if(bytes.Length+n>limit)throw new InvalidOperationException("배포 정보 크기 초과");bytes.Write(buf,0,n);}
         return Encoding.UTF8.GetString(bytes.ToArray()).TrimStart('\uFEFF');
     }
+    static string Reason(Exception ex)=>ex switch{
+        OperationCanceledException=>"응답 시간 초과",
+        HttpRequestException=>"네트워크 또는 HTTPS 연결 실패",
+        InvalidOperationException=>ex.Message,
+        JsonException=>"배포 정보 JSON 형식 오류",
+        IOException=>"데이터 읽기 실패",
+        _=>"배포 정보 확인 실패"
+    };
     public async Task<UpdateRelease> Check(CancellationToken ct){
-        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        var json=await ReadText(new Uri($"https://api.github.com/repos/{Repo}/releases?per_page=100"),4*1024*1024,false,deadline.Token);
-        return SelectRelease(json);
+        string manifestError;
+        // Public static metadata is the normal channel, so shared office IPs do not consume the REST API quota.
+        using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+            deadline.CancelAfter(TimeSpan.FromSeconds(12));
+            try{return SelectManifest(await ReadText(ManifestUri,256*1024,false,deadline.Token));}
+            catch(Exception ex) when(ex is HttpRequestException or InvalidOperationException or JsonException or IOException or OperationCanceledException){
+                ct.ThrowIfCancellationRequested();manifestError=Reason(ex);
+            }
+        }
+        using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+            deadline.CancelAfter(TimeSpan.FromSeconds(18));
+            try{return SelectRelease(await ReadText(ReleasesUri,4*1024*1024,false,deadline.Token));}
+            catch(Exception ex) when(ex is HttpRequestException or InvalidOperationException or JsonException or IOException or OperationCanceledException){
+                ct.ThrowIfCancellationRequested();
+                throw new InvalidOperationException("버전 정보 파일: "+manifestError+"\nGitHub API: "+Reason(ex)+"\n\n인터넷 연결 및 기관 접근 정책을 확인하세요. 두 경로가 모두 제한되면 배포 페이지에서 직접 확인할 수 있습니다.");
+            }
+        }
     }
     public static string SetupHash(string text){
         var matches=Regex.Matches(text,@"(?m)^([0-9a-fA-F]{64})[ \t]+\*?LawCheckAI_Setup\.exe[ \t]*\r?$");
