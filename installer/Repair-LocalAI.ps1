@@ -1,6 +1,7 @@
-﻿param([switch]$StatusOnly,[switch]$Interactive,[switch]$PauseOnError,[switch]$SelfTest)
+﻿param([switch]$StatusOnly,[switch]$Interactive,[switch]$PauseOnError,[switch]$SelfTest,[string]$Model="qwen2.5:7b")
 $ErrorActionPreference = 'Stop'
-$Model = 'qwen2.5:7b'
+if ($Model.Length -gt 128 -or $Model -notmatch '\A[A-Za-z0-9][A-Za-z0-9_.-]*(?::[A-Za-z0-9][A-Za-z0-9_.-]*)?\z' -or $Model -match 'cloud|\.\.') { throw '지원하지 않는 로컬 모델명입니다.' }
+if ($Model -notmatch ':') { $Model += ':latest' }
 $script:LastProbe = '연결 시도 전'
 function Convert-OllamaTags([string]$Json) {
     $result = ConvertFrom-Json -InputObject $Json -ErrorAction Stop
@@ -10,13 +11,13 @@ function Convert-OllamaTags([string]$Json) {
     return $result
 }
 function Has-Model($Tags,[string]$Name) {
-    return @($Tags.models | Where-Object { $_.name -eq $Name -or $_.model -eq $Name }).Count -gt 0
+    return @($Tags.models | Where-Object { ($_.name -ceq $Name -or $_.model -ceq $Name) -and !$_.remote_model -and !$_.remote_host -and $_.size -gt 0 }).Count -gt 0
 }
 if ($SelfTest) {
     $empty = Convert-OllamaTags '{"models":[]}'
     if ((Has-Model $empty $Model) -or $empty.models.Count -ne 0) { throw 'Empty model list test failed' }
-    $full = Convert-OllamaTags '{"models":[{"name":"qwen2.5:7b"}]}'
-    if (!(Has-Model $full $Model) -or (Has-Model $full 'different')) { throw 'Model presence test failed' }
+    $full = Convert-OllamaTags '{"models":[{"name":"qwen2.5:7b","size":100}]}'
+    if (!(Has-Model $full "qwen2.5:7b") -or (Has-Model $full 'different')) { throw 'Model presence test failed' }
     foreach ($bad in '{"oops":[]}','{"models":null}','{"models":"wrong"}') {
         $rejected = $false
         try { $null = Convert-OllamaTags $bad } catch { $rejected = $true }
@@ -93,8 +94,8 @@ try {
         if ($exe) { Write-Host 'Ollama 설치: 확인' } else { Write-Host 'Ollama 설치: 실행파일 미확인' }
         if ($null -ne $tags) {
             Write-Host '로컬 연결: 정상'
-            if (Has-Model $tags $Model) { Write-Host "기본 모델 $Model : 준비 완료"; $code=0 }
-            else { Write-Host "기본 모델 $Model : 미설치" }
+            if (Has-Model $tags $Model) { Write-Host "선택 모델 $Model : 준비 완료"; $code=0 }
+            else { Write-Host "선택 모델 $Model : 미설치" }
         } else { Write-Host "로컬 연결: 실패 ($script:LastProbe)" -ForegroundColor Yellow }
         Write-Host '상태 확인은 설치나 설정을 변경하지 않습니다.'
     } else {
@@ -137,13 +138,14 @@ try {
             throw "로컬 서버 연결 실패 ($script:LastProbe). Ollama 트레이 상태, 로컬 포트 11434 및 보안 정책을 확인하세요. Ollama 로그 위치: %LOCALAPPDATA%\Ollama\server.log"
         }
         if (!(Has-Model $tags $Model)) {
-            Write-Host "기본 모델 다운로드: $Model (약 4.7GB)"
+            if (@($tags.models | Where-Object { ($_.name -ceq $Model -or $_.model -ceq $Model) -and ($_.remote_model -or $_.remote_host) }).Count -gt 0) { throw "원격 모델은 허용하지 않습니다. 다른 로컬 모델을 선택하세요." }
+            Write-Host "선택 모델 다운로드: $Model"
             & $exe pull $Model
             if ($LASTEXITCODE -ne 0) { throw "모델 다운로드 실패 (종료코드 $LASTEXITCODE). 저장 공간 및 인터넷 연결을 확인한 뒤 복구하세요." }
-        } else { Write-Host "기본 모델 $Model : 이미 설치됨" }
+        } else { Write-Host "선택 모델 $Model : 이미 설치됨" }
         $tags = Wait-Ollama 10
         if ($null -eq $tags -or !(Has-Model $tags $Model)) { throw '모델 목록에서 설치 결과를 확인하지 못했습니다.' }
-        Write-Host '기본 모델 및 로컬 서버 연결 확인 완료' -ForegroundColor Green
+        Write-Host '선택 모델 및 로컬 서버 연결 확인 완료' -ForegroundColor Green
         Write-Host '기존 서버의 클라우드 비활성화 여부는 Ollama 로그에서 확인하고 필요 시 재시작하세요.'
         $code=0
     }

@@ -96,16 +96,18 @@ public sealed class MainWindow:Forms.Form {
         else run.DeleteValue("LawCheckAI",false);
         settings.StartupPreferenceInitialized=true;
     }
-    void LocalAiTool(bool repair){
+    void LocalAiTool(bool repair,string? selected=null){
+        string localModel=(selected??settings.LocalModel).Trim();
+        if(!AiClient.IsLocalModelName(localModel)){Forms.MessageBox.Show("올바른 로컬 모델명을 선택하세요. cloud 모델은 사용할 수 없습니다.");return;}
         if(busy||captureBusy){Forms.MessageBox.Show("현재 검토가 끝난 후 사용하세요.");return;}
         var script=Path.Combine(AppContext.BaseDirectory,"Repair-LocalAI.ps1");
         if(!File.Exists(script)){Forms.MessageBox.Show("로컬 AI 복구 도구가 없습니다. 최신 통합 설치파일로 업데이트하세요.");return;}
-        if(repair&&Forms.MessageBox.Show("Ollama 및 기본 모델 qwen2.5:7b를 확인하고, 없으면 설치합니다. 약 4.7GB 모델 다운로드와 사용자 계정의 로컬 전용 환경변수 설정(OLLAMA_NO_CLOUD=1, OLLAMA_HOST=127.0.0.1:11434)이 포함됩니다. 다른 Ollama 프로그램에도 영향을 줄 수 있습니다. 계속할까요?",
+        if(repair&&Forms.MessageBox.Show("Ollama 및 선택 모델 "+localModel+"을 확인하고, 없으면 다운로드합니다. 모델 크기에 따라 수 GB 이상의 저장 공간이 필요하며 사용자 계정의 로컬 전용 환경변수 설정(OLLAMA_NO_CLOUD=1, OLLAMA_HOST=127.0.0.1:11434)이 포함됩니다. 다른 Ollama 프로그램에도 영향을 줄 수 있습니다. 계속할까요?",
             "로컬 AI 설치 및 복구",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Question)!=Forms.DialogResult.Yes)return;
         try{
             var exe=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
             var info=new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=AppContext.BaseDirectory};
-            foreach(var arg in new[]{"-NoLogo","-NoProfile","-ExecutionPolicy","RemoteSigned","-File",script,"-Interactive"})info.ArgumentList.Add(arg);
+            foreach(var arg in new[]{"-NoLogo","-NoProfile","-ExecutionPolicy","RemoteSigned","-File",script,"-Interactive","-Model",localModel})info.ArgumentList.Add(arg);
             if(!repair)info.ArgumentList.Add("-StatusOnly");
             using var process=Process.Start(info);
         }catch{Forms.MessageBox.Show("로컬 AI 도구를 시작하지 못했습니다. Windows PowerShell 및 기관 보안 정책을 확인하세요.");}
@@ -117,7 +119,7 @@ public sealed class MainWindow:Forms.Form {
         if(!File.Exists(helper)){Forms.MessageBox.Show("업데이트 도구가 없습니다. 최신 통합 설치 프로그램으로 업데이트하세요.");return;}
         updating=true;popup?.Hide();ShowWindow();
         try{
-            var version=typeof(Program).Assembly.GetName().Version??new Version(0,5,5);
+            var version=typeof(Program).Assembly.GetName().Version??new Version(0,5,6);
             using var dialog=new UpdateDialog(version);
             if(dialog.ShowDialog(this)!=Forms.DialogResult.OK||dialog.Result==null)return;
             var package=dialog.Result;
@@ -134,10 +136,10 @@ public sealed class MainWindow:Forms.Form {
     public MainWindow(bool startInTray=false){
         startHidden=startInTray;
         if(startHidden){Opacity=0;ShowInTaskbar=false;}
-        LoadOc();Text="LawCheck AI 0.5.5";Width=1100;Height=820;MinimumSize=new(800,600);StartPosition=Forms.FormStartPosition.CenterScreen;
+        LoadOc();Text="LawCheck AI 0.5.6";Width=1100;Height=820;MinimumSize=new(800,600);StartPosition=Forms.FormStartPosition.CenterScreen;
         Controls.Add(web);
         tray=new(){Icon=System.Drawing.SystemIcons.Information,Visible=true,Text="LawCheck AI"};
-        var menu=new Forms.ContextMenuStrip();menu.Items.Add("열기",null,(_,_)=>ShowWindow());menu.Items.Add("새 버전 확인 및 업데이트",null,(_,_)=>CheckUpdate());menu.Items.Add("Ollama 상태 확인 (기본 모델)",null,(_,_)=>LocalAiTool(false));menu.Items.Add("Ollama 설치 및 복구",null,(_,_)=>LocalAiTool(true));menu.Items.Add("단축키 등록 상태",null,(_,_)=>{ShowWindow();SendHotkeyStatus();});menu.Items.Add("최근 검토사항 박스 복사",null,(_,_)=>CopyRecentBox());menu.Items.Add("문자 테두리 박스 복사",null,(_,_)=>CopyRecentBox("text"));menu.Items.Add("Excel용 검토사항 복사",null,(_,_)=>CopyRecentBox("excel-html"));menu.Items.Add("최근 자동 붙여넣기 상태",null,(_,_)=>Forms.MessageBox.Show(lastInsertStatus,"LawCheck AI · 자동 붙여넣기 상태",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Information));menu.Items.Add("검증 취소",null,(_,_)=>cancellation?.Cancel());menu.Items.Add("종료",null,(_,_)=>{if(updating)return;exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
+        var menu=new Forms.ContextMenuStrip();menu.Items.Add("열기",null,(_,_)=>ShowWindow());menu.Items.Add("새 버전 확인 및 업데이트",null,(_,_)=>CheckUpdate());menu.Items.Add("Ollama 상태 확인 (저장 모델)",null,(_,_)=>LocalAiTool(false));menu.Items.Add("Ollama 설치 및 복구",null,(_,_)=>LocalAiTool(true));menu.Items.Add("단축키 등록 상태",null,(_,_)=>{ShowWindow();SendHotkeyStatus();});menu.Items.Add("최근 검토사항 박스 복사",null,(_,_)=>CopyRecentBox());menu.Items.Add("문자 테두리 박스 복사",null,(_,_)=>CopyRecentBox("text"));menu.Items.Add("Excel용 검토사항 복사",null,(_,_)=>CopyRecentBox("excel-html"));menu.Items.Add("최근 자동 붙여넣기 상태",null,(_,_)=>Forms.MessageBox.Show(lastInsertStatus,"LawCheck AI · 자동 붙여넣기 상태",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Information));menu.Items.Add("검증 취소",null,(_,_)=>cancellation?.Cancel());menu.Items.Add("종료",null,(_,_)=>{if(updating)return;exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
         Shown+=async (_,_)=>{
             try{ApplyAutoStart();settings.Save();}
             catch{tray.ShowBalloonTip(4000,"LawCheck AI","Windows 시작 설정을 저장하지 못했습니다. 환경설정에서 다시 저장하세요.",Forms.ToolTipIcon.Warning);}
@@ -368,11 +370,14 @@ public sealed class MainWindow:Forms.Form {
                     break;
                 case "settings":
                     if(busy||captureBusy)throw new InvalidOperationException("검증이 끝난 후 설정을 변경하세요.");
+                    string selectedModel=S(p,"localModel").Trim();
+                    if(selectedModel=="")selectedModel="qwen2.5:7b";
+                    if(!AiClient.IsLocalModelName(selectedModel)){Send("localTest","올바른 로컬 모델명을 입력하세요. cloud 모델은 허용하지 않습니다.");break;}
                     if(!string.IsNullOrWhiteSpace(S(p,"oc"))){
                         try{SaveOc(S(p,"oc"));}catch{SendOcState("OC 저장 실패. 기존 값을 유지합니다.");Send("notice","OC 인증값 저장 실패. Windows 계정 저장 권한을 확인하세요.");break;}
                     }
                     settings.AiMode=Settings.SafeMode(S(p,"aiMode"));
-                    settings.LocalModel=S(p,"localModel").Trim();if(settings.LocalModel=="")settings.LocalModel="qwen2.5:7b";
+                    settings.LocalModel=selectedModel;
                     settings.Model=S(p,"model");if(settings.Model=="")settings.Model="gpt-4o-mini";
                     settings.Jurisdiction=S(p,"jurisdiction");settings.Format=S(p,"format");settings.Tray=B(p,"tray");settings.ExternalSuggestions=B(p,"externalSuggestions");settings.ExternalCopyFallback=B(p,"externalCopyFallback");settings.AllowedApps=S(p,"allowedApps");settings.AutoStart=B(p,"autoStart");
                     if(p.TryGetProperty("defaultCommand",out _))settings.DefaultCommand=Settings.SafeDefaultCommand(S(p,"defaultCommand"));
@@ -382,8 +387,16 @@ public sealed class MainWindow:Forms.Form {
                     try{ApplyAutoStart();}
                     catch{SendSettings();Send("notice","일반 설정은 저장했으나 Windows 자동 시작 등록에 실패했습니다. 다시 저장하여 재시도하세요.");break;}
                     SendSettings();Send("notice","설정 저장 완료. OC 인증값은 별도 암호화 저장되며 OpenAI 키는 메모리에만 유지됩니다.");break;
-                case "localAiStatus":LocalAiTool(false);break;
-                case "localAiRepair":LocalAiTool(true);break;
+                case "localAiStatus":LocalAiTool(false,S(p,"localModel"));break;
+                case "localAiRepair":LocalAiTool(true,S(p,"localModel"));break;
+                case "listLocalModels":
+                    using(var listTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(8))){
+                        try{
+                            var models=await new AiClient(new Settings(),"").ListLocalModels(listTimeout.Token);
+                            Send("localModels",new{models,error=""});
+                        }catch(OperationCanceledException){Send("localModels",new{models=Array.Empty<LocalModelInfo>(),error="Ollama 연결 시간이 초과되었습니다."});}
+                        catch(Exception ex){Send("localModels",new{models=Array.Empty<LocalModelInfo>(),error=ex is InvalidOperationException?ex.Message:"Ollama 모델 목록을 확인하지 못했습니다."});}
+                    }break;
                 case "testLocal":
                     using(var localTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(12))){
                         try{

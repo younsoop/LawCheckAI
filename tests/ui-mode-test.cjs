@@ -144,6 +144,19 @@ console.log('PASS remembered review mode, scope, transient capture and tray star
 els.localAiStatus.onclick();assert.equal(posted.at(-1).type,'localAiStatus');
 els.localAiRepair.onclick();assert.equal(posted.at(-1).type,'localAiRepair');
 console.log('PASS local AI status and repair buttons');
+recv({data:{type:'localModels',data:{models:[{name:'qwen2.5:3b',size:1900000000},{name:'gemma3:4b',size:3000000000}],error:''}}});
+assert(els.localModelChoice.children.some(x=>x.value==='gemma3:4b'&&x.textContent.includes('설치됨')));
+assert(els.localModelChoice.children.some(x=>x.value==='qwen2.5:7b'&&x.textContent.includes('미설치')));
+els.localModelChoice.value='qwen2.5:3b';els.localModelChoice.onchange();
+assert.equal(els.localModel.value,'qwen2.5:3b');els.testLocal.onclick();assert.equal(posted.at(-1).localModel,'qwen2.5:3b');
+els.localAiRepair.onclick();assert.equal(posted.at(-1).localModel,'qwen2.5:3b');
+els.saveSettings.onclick();assert.equal(posted.at(-1).localModel,'qwen2.5:3b');
+els.refreshLocalModels.onclick();assert.equal(posted.at(-1).type,'listLocalModels');
+recv({data:{type:'localModels',data:{models:[],error:'offline'}}});
+assert.equal(els.localModel.value,'qwen2.5:3b');assert.equal(els.localModelChoice.value,'qwen2.5:3b');
+els.localModelChoice.value='__custom__';els.localModelChoice.onchange();assert.equal(els.customLocalModelWrap.hidden,false);
+els.localModel.value='gemma3:4b';els.saveSettings.onclick();assert.equal(posted.at(-1).localModel,'gemma3:4b');
+console.log('PASS installed model list, selected repair/test, saved choice, offline refresh and custom model');
 
 els.checkUpdate.onclick();assert.equal(posted.at(-1).type,'checkUpdate');
 console.log('PASS in-app update button');
