@@ -43,7 +43,7 @@ var rejectedAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.
 var incompleteAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.Parse("{\"status\":\"적합\",\"sourceIds\":[\"S99\"]}").RootElement,[surveyEvidence]);
 var falseQuoteAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.Parse("{\"citationChecks\":[{\"id\":\"S99\",\"verdict\":\"직접 관련\",\"reason\":\"급여액 산정\",\"quote\":\"생계급여 지급액을 정한다\"}]}").RootElement,[surveyEvidence]);
 Assert(rejectedAudit.Complete&&rejectedAudit.Rejected&&!incompleteAudit.Complete&&!falseQuoteAudit.Complete,"per-citation semantic judgment required, regardless of global status");
-// v0.5.9: recover a narrowly verified replacement without reusing the bad clause.
+// v0.5.9: recover a narrowly verified replacement without reusing the bad clause. Also exercise the API error distinction before any network access.
 var livelihood2=new Evidence("S2",new Citation(ReviewHints.Basic,"8조","2").Label,"생계급여 수급권자의 소득인정액은 생계급여 선정기준 이하. 가상 시험 문구.","20200101","");
 var livelihood3=new Evidence("S3",new Citation(ReviewHints.Basic,"8조","3").Label,"생계급여 최저보장수준은 생계급여와 소득인정액을 포함하여 선정기준 이상. 가상 시험 문구.","20200101","");
 var replacementFinding=new Finding("보완 권고","인용 오류","",[surveyEvidence,livelihood2,livelihood3],[],BlockLegalDraft:true);
