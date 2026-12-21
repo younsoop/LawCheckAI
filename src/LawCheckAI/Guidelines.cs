@@ -26,7 +26,7 @@ public record GuidelineFileGroup(string File,GuidelineLocationGroup[] Locations)
     public string ReferenceLine=>string.Join(" · ",Locations.Select(x=>x.DisplayLocation+" ["+string.Join(", ",x.Ids)+"]"));
 }
 public static class GuidelineDisplay {
-    public static string FileLabel(string file)=>file.EndsWith(".pdf",StringComparison.OrdinalIgnoreCase)?file[..^4]:file;
+    public static string FileLabel(string file)=>Regex.Replace(file,@"\.(pdf|hwpx|docx|txt|md)$","",RegexOptions.IgnoreCase);
     public static string LocationLabel(string location)=>Regex.Replace(location,@"^PDF (?=\d+쪽)","",RegexOptions.IgnoreCase);
     public static string WarningLabel(string warning)=>Regex.Replace(warning,@"\.pdf(?=:\s)", "",RegexOptions.IgnoreCase);
 
@@ -75,10 +75,12 @@ public sealed class GuidelineProfile {
     public static string Compact(string s)=>Space.Replace(s.Normalize(NormalizationForm.FormKC).ToLowerInvariant(),"");
     readonly Dictionary<string,int> priorities=new(StringComparer.Ordinal);
     public string[] Domains {get;}
+    public bool FocusLivelihood {get;}
     public string[] Anchors {get;}
     public string[] Expanded {get;}
     public GuidelineProfile(string query){
         var q=Compact(query);
+        FocusLivelihood=ReviewHints.IsLivelihoodAmountInquiry(query)&&!Rules.Where(r=>r.Name!="국민기초생활보장").Any(r=>r.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal)));
         var direct=Rules.Where(d=>d.Triggers.Any(t=>q.Contains(t,StringComparison.Ordinal))).ToArray();
         bool explicitDomain=direct.Any(d=>d.Name!="국민기초생활보장"||d.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal)));
         foreach(var d in direct){
@@ -90,7 +92,7 @@ public sealed class GuidelineProfile {
             priorities.TryAdd("국민기초생활보장",explicitDomain?1:2);
             priorities.TryAdd("의료급여",1);
         }
-        if(Aliases[3].Any(t=>q.Contains(t,StringComparison.Ordinal))){
+        if(!FocusLivelihood&&Aliases[3].Any(t=>q.Contains(t,StringComparison.Ordinal))){
             priorities.TryAdd("국민기초생활보장",explicitDomain?1:2);
             priorities.TryAdd("기초연금",1);priorities.TryAdd("장애인연금",1);priorities.TryAdd("주거급여",1);
         }
@@ -379,6 +381,8 @@ public sealed class GuidelineIndex {
                 if(profile.Anchors.Length>0&&exact==0&&alias==0)continue;
                 if(profile.Anchors.Length==0&&h.Value.Matches<Math.Min(2,terms.Length))continue;
                 if(!priorityByFile.TryGetValue(c.File,out int priority))priorityByFile[c.File]=priority=profile.Priority(c.File);
+                if(profile.FocusLivelihood&&(priority==0||!compact.Contains("생계급여",StringComparison.Ordinal)||
+                    !(compact.Contains("소득인정액",StringComparison.Ordinal)||compact.Contains("선정기준",StringComparison.Ordinal)||compact.Contains("급여액",StringComparison.Ordinal))))continue;
                 double score=h.Value.Score+exact*8+alias*2;
                 if(phrase.Length is >= 3 and <= 60&&compact.Contains(phrase,StringComparison.Ordinal))score+=12;
                 // Direct evidence in a core guide is first; related guide aliases remain eligible.
@@ -407,7 +411,7 @@ public sealed class GuidelineIndex {
                 if(candidates.Count>=30)break;
                 Add(h.Item);
             }
-            var selected=candidates.Take(10).ToArray();
+            var selected=candidates.Take(profile.FocusLivelihood?4:10).ToArray();
             var evidence=selected.Select((c,i)=>new GuidelineEvidence("G"+(i+1),c.File,c.Location,c.Text,c.Length,c.ModifiedTicks)).ToArray();
             // Do not silently refresh or replace the snapshot. Flag stale references explicitly.
             var stale=evidence.Where(e=>ResolveFile(root,e)==null).Select(e=>e.Id).ToArray();

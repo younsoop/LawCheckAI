@@ -34,6 +34,9 @@ $('cancelWriting').onclick=()=>send('cancel');
 $('clearWriting').onclick=()=>send('clearWriting');
 $('openWritingFolder').onclick=()=>send('openWritingFolder');
 $('checkUpdate').onclick=()=>send('checkUpdate');
+$('lawApiDiagnosis').onclick=()=>{$('lawApiDiagnosis').disabled=true;$('lawApiDiagnosisResult').textContent='법제처 API 확인 중…';send('lawApiDiagnosis');};
+$('lawIpHistory').onclick=()=>send('lawIpHistory');
+$('reviewDiagnostics').onclick=()=>send('reviewDiagnostics');
 $('openUpdateLog').onclick=()=>send('openUpdateLog');
 $('localAiStatus').onclick=()=>send('localAiStatus',{localModel:$('localModel').value.trim()});
 $('localAiRepair').onclick=()=>send('localAiRepair',{localModel:$('localModel').value.trim()});
@@ -181,6 +184,8 @@ case 'guidelineIndexError':endGuidelineBuild();$('guidelineIndexStatus').textCon
 case 'externalOptions':readExternalOptions(d);fillExternalOptions();break;
 case 'hotkeySave':hotkeyPending=false;$('saveHotkeys').disabled=false;$('hotkeyFeedback').textContent=d.message;break;
 case 'hotkeys':currentHotkeys=d.map(x=>x.key);$('hotkeyStatus').textContent=d.map(x=>x.key+' · '+x.action+' : '+(x.registered?'등록 성공':'등록 실패')).join(' / ');break;
+case 'lawApiDiagnosisResult':$('lawApiDiagnosis').disabled=false;$('lawApiDiagnosisResult').textContent=d;break;
+case 'reviewDiagnosticsResult':$('reviewDiagnosticsResult').textContent=d;break;
 case 'notice':$('notice').textContent=d;break;
 case 'busy':$('saveOc').disabled=d;$('clearOc').disabled=d;$('copyReviewBox').disabled=d;$('copyReviewTextBox').disabled=d;$('command').disabled=d;$('document').disabled=d;$('run').disabled=d;$('importClipboard').disabled=d;$('cancel').disabled=!d;$('toggleSettings').disabled=d;if(!d)endProgress();break;
 case 'progress':$('progressBox').hidden=false;$('progressStage').textContent=d;break;

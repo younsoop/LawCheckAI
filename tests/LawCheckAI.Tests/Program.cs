@@ -43,6 +43,21 @@ var rejectedAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.
 var incompleteAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.Parse("{\"status\":\"적합\",\"sourceIds\":[\"S99\"]}").RootElement,[surveyEvidence]);
 var falseQuoteAudit=Reviewer.ValidateCitationChecks(System.Text.Json.JsonDocument.Parse("{\"citationChecks\":[{\"id\":\"S99\",\"verdict\":\"직접 관련\",\"reason\":\"급여액 산정\",\"quote\":\"생계급여 지급액을 정한다\"}]}").RootElement,[surveyEvidence]);
 Assert(rejectedAudit.Complete&&rejectedAudit.Rejected&&!incompleteAudit.Complete&&!falseQuoteAudit.Complete,"per-citation semantic judgment required, regardless of global status");
+// v0.5.9: recover a narrowly verified replacement without reusing the bad clause.
+var livelihood2=new Evidence("S2",new Citation(ReviewHints.Basic,"8조","2").Label,"생계급여 수급권자의 소득인정액은 생계급여 선정기준 이하. 가상 시험 문구.","20200101","");
+var livelihood3=new Evidence("S3",new Citation(ReviewHints.Basic,"8조","3").Label,"생계급여 최저보장수준은 생계급여와 소득인정액을 포함하여 선정기준 이상. 가상 시험 문구.","20200101","");
+var replacementFinding=new Finding("보완 권고","인용 오류","",[surveyEvidence,livelihood2,livelihood3],[],BlockLegalDraft:true);
+var replacementResult=Reviewer.WithRecommendedDraft(replacementFinding,wrongBenefitCitation,true);
+Assert(replacementResult.RecommendedDraft.Contains("제8조제2항")&&replacementResult.RecommendedDraft.Contains("제8조제3항")&&!replacementResult.RecommendedDraft.Contains("제25조")&&replacementResult.BlockLegalDraft,"verified replacement review draft");
+Assert(Reviewer.WithRecommendedDraft(replacementFinding with{Sources=[surveyEvidence,livelihood2]},wrongBenefitCitation,true).RecommendedDraft=="","missing exact replacement blocks legal draft");
+Assert(Reviewer.WithRecommendedDraft(replacementFinding,wrongBenefitCitation+" 「건축법」 제1조",true).RecommendedDraft=="","extra citations block replacement");
+Assert(LawApi.ResponseError(System.Xml.Linq.XDocument.Parse("<Response><result>사용자 정보 검증에 실패하였습니다.</result><msg>IP주소 등록</msg></Response>")).Contains("사용자 인증 실패"),"API error distinguished from zero search hits");
+Assert(LawApi.ResponseError(System.Xml.Linq.XDocument.Parse("<LawSearch><totalCnt>0</totalCnt></LawSearch>"))=="","zero search results not authentication error");
+Assert(new GuidelineProfile(wrongBenefitCitation).Domains.SequenceEqual(new[]{"국민기초생활보장"}),"explicit livelihood amount excludes unrelated welfare domains");
+var structuredFixture=new GuidelineEvidence("G1","가상.txt","1","가상 생계급여 선정기준 확인",1,1);
+var structuredResponse=System.Text.Json.JsonSerializer.SerializeToElement(new{status="보완 권고",opinions=new[]{new{id="G1",quote="생계급여 선정기준",opinion="선정기준 확인 필요"},new{id="G9",quote="생계급여 선정기준",opinion="잘못된 ID"}}});
+var normalizedResponse=GuidelineReviewer.NormalizeGroundedResponse(structuredResponse,[structuredFixture]);
+Assert(GuidelineReviewer.GroundingFailure(normalizedResponse,[structuredFixture])==""&&normalizedResponse.GetProperty("sourceIds").GetArrayLength()==1,"verified grounded guideline opinions keep valid rows only");
 var invalidCitationResult=await new Reviewer(new Settings{AiMode="law"},"","").Run("쳇공문_",wrongBenefitCitation,true,CancellationToken.None);
 Assert(invalidCitationResult.BlockLegalDraft&&invalidCitationResult.Summary.Contains("제25조제2항")&&invalidCitationResult.RecommendedDraft==""&&invalidCitationResult.Rewrite=="","unverified existing citation is prominently reported and not recycled as draft");
 var invalidGroundsResult=await new Reviewer(new Settings{AiMode="law"},"","").Run("쳇근거_",wrongBenefitCitation,true,CancellationToken.None);
@@ -473,7 +488,11 @@ try{
     File.WriteAllText(Path.Combine(rankedGuideDir,medicalFile),string.Join("\n",Enumerable.Range(1,18).Select(n=>$"가상 의료급여 부양의무자 기준 {n}번 검토 사항. "+new string('가',700))));
     File.WriteAllText(Path.Combine(rankedGuideDir,"다른사업.txt"),"가상 부양능력 판정의 확인 예시와 관련된 자료입니다.");
     File.WriteAllText(Path.Combine(rankedGuideDir,wrongFile),"가상 농업 시설의 안전관리 기준과 정기점검 절차입니다.");
+    File.WriteAllText(Path.Combine(rankedGuideDir,"2026년 국민기초생활보장 생계급여 안내.txt"),"가상 생계급여 선정기준과 소득인정액에 따라 지급액 검토.");
+    File.WriteAllText(Path.Combine(rankedGuideDir,"2026년 기초연금 안내.txt"),"가상 생계급여 선정기준과 소득인정액에 따라 지급액 참고.");
     var rankedIndex=new GuidelineIndex();
+    var focused=await rankedIndex.SearchAsync(rankedGuideDir,wrongBenefitCitation,CancellationToken.None);
+    Assert(focused.Sources.Length>0&&focused.Sources.All(x=>x.File.Contains("국민기초생활보장")),"explicit livelihood search excludes other programs despite keyword overlap");
     var support=await rankedIndex.SearchAsync(rankedGuideDir,"부양의무자 기준",CancellationToken.None);
     Assert(support.Sources.First().File==essentialFile,"core basic-livelihood guide ranks first even with spaced extraction");
     Assert(support.Sources.Any(x=>x.File==medicalFile)&&support.Sources.Any(x=>x.File=="다른사업.txt"),"other relevant guides and controlled aliases retained");

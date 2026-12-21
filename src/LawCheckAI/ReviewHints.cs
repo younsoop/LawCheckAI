@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 namespace LawCheckAI;
 
 // Reviewed search hints, not a final legal conclusion. Runtime retrieval is mandatory.
@@ -28,6 +29,31 @@ public static class ReviewHints {
         if(c==null||Commands.Normalize(c.Name)!=Commands.Normalize(Basic)||c.Article!="25조")return false;
         var n=Commands.Normalize(e.Text);
         return n.Contains("조사")&&n.Contains("통보")&&!n.Contains("생계급여")&&!n.Contains("급여액");
+    }
+    public static List<Evidence> LivelihoodBasis(string doc,IEnumerable<Evidence> sources){
+        if(!IsLivelihoodAmountInquiry(doc))return [];
+        var valid=sources.Where(e=>LawDiscovery.Current(new LawHit(Basic,"","eflaw",e.Effective,"",""))).ToList();
+        Evidence? Find(string paragraph,params string[] terms)=>valid.FirstOrDefault(e=>
+            Commands.Normalize(e.Label)==Commands.Normalize(new Citation(Basic,"8조",paragraph).Label)&&terms.All(t=>Commands.Normalize(e.Text).Contains(t)));
+        var a=Find("2","생계급여","소득인정액","선정기준");
+        var b=Find("3","생계급여","소득인정액","선정기준","최저보장수준");
+        return a==null||b==null?[]:LawOrder.Evidence([a,b]);
+    }
+    // Only the narrowly recognized, single leading erroneous citation may be removed.
+    // Any other citation, uncertain scope or missing official paragraph blocks the legal draft.
+    public static string ReplaceSurveyCitationDraft(string body,IEnumerable<Evidence> sources,out List<Evidence> basis){
+        basis=[];
+        var refs=Commands.ExtractCitations(body);
+        if(refs.Count!=1||Commands.HasUnresolvedCitation(body)||!IsLivelihoodAmountInquiry(body)||
+            Commands.Normalize(refs[0].Name)!=Commands.Normalize(Basic)||refs[0].Article!="25조"||
+            !sources.Any(e=>IsSurveyNoticeNotPayment(e)&&LawDiscovery.Current(new LawHit(Basic,"","eflaw",e.Effective,"",""))))return "";
+        var m=Regex.Match(body.Trim(),@"^「?국민기초생활\s*보장법」?\s*제?\s*25\s*조(?:\s*제?\s*2\s*항)?\s*에\s*따라\s+");
+        if(!m.Success||refs[0].Paragraph is not ("" or "2")||refs[0].Item!=""||refs[0].Subitem!="")return "";
+        var remaining=body.Trim()[m.Length..];
+        if(remaining.Length==0||Commands.ExtractCitations(remaining).Count>0||Commands.HasUnresolvedCitation(remaining))return "";
+        basis=LivelihoodBasis(body,sources);
+        if(basis.Count!=2)return "";
+        return "1. 관련 근거\n"+LawOrder.RelatedLines(basis)+"\n\n2. "+remaining;
     }
     public static List<Citation> Candidates(string doc){
         var refs=new List<Citation>();

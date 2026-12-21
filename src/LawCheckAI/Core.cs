@@ -118,7 +118,22 @@ public class Settings {
     public void Save(){Directory.CreateDirectory(Root);var path=Path.Combine(Root,"settings.json");var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(this));File.Move(tmp,path,true);}finally{if(File.Exists(tmp))File.Delete(tmp);}}
 }
 public sealed class LawApi(string oc) {
-    static readonly HttpClient Http=new(){Timeout=TimeSpan.FromSeconds(35)};
+    static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(35)};
+    string? terminalError;
+    // Never echo raw XML error text or a credential-bearing request URL.
+    public static string ResponseError(XDocument doc){
+        if(doc.Root?.Name.LocalName!="Response")return "";
+        string text=doc.Root.Value;
+        if(text.Contains("사용자")&&(text.Contains("검증")||text.Contains("등록"))||text.Contains("IP주소")||text.Contains("아이피"))
+            return "법제처 사용자 인증 실패: OC 승인 및 등록 공인 IP·도메인을 확인하세요 (IP 접속이력).";
+        return "법제처 API 오류 응답: 서비스 권한 및 요청 조건을 확인하세요.";
+    }
+    public async Task<string> Diagnose(CancellationToken ct){
+        var hit=await Resolve(new Citation(ReviewHints.Basic),"",ct);
+        var doc=await GetDocument(hit,ct,true);
+        var items=ParseArticles(doc,hit,new Citation(hit.Name,"8조","3"));
+        return "OC 설정 · 목록 조회 · 현행 법령 일련번호 · 본문 및 제8조제3항 확인 성공 ("+items[0].Effective+")";
+    }
     // Public official XML only, short-lived memory cache; no queries, documents or credentials stored.
     static readonly object CacheGate=new();
     static readonly Dictionary<string,(DateTimeOffset At,XDocument Doc)> DocCache=new();
@@ -133,13 +148,22 @@ public sealed class LawApi(string oc) {
     }
     async Task<XDocument> Request(string endpoint,Dictionary<string,string> p,CancellationToken ct) {
         if(string.IsNullOrWhiteSpace(oc))throw new InvalidOperationException("법제처 OC 인증값을 설정하세요.");
-        p["OC"]=oc;p["type"]="XML";
+        if(Volatile.Read(ref terminalError) is string blocked)throw new InvalidOperationException(blocked);
+        p["OC"]=oc.Trim();p["type"]="XML";
         var url="https://www.law.go.kr/DRF/"+endpoint+".do?"+string.Join("&",p.Select(x=>Uri.EscapeDataString(x.Key)+"="+Uri.EscapeDataString(x.Value)));
         using var res=await Download(url,ct);
-        if(!res.IsSuccessStatusCode)throw new InvalidOperationException("법령 API 응답 오류: "+(int)res.StatusCode);
+        if(!res.IsSuccessStatusCode){
+            string failure="법령 API 응답 오류: "+(int)res.StatusCode;
+            if((int)res.StatusCode is 401 or 403){failure+=" · OC/IP 및 API 이용 권한을 확인하세요.";Volatile.Write(ref terminalError,failure);}
+            throw new InvalidOperationException(failure);
+        }
         var raw=await res.Content.ReadAsStringAsync(ct);
-        try { using var reader=System.Xml.XmlReader.Create(new StringReader(raw),new System.Xml.XmlReaderSettings{DtdProcessing=System.Xml.DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=20_000_000});return XDocument.Load(reader);}
-        catch{throw new InvalidOperationException("법령 API의 XML 응답을 읽지 못했습니다. 인증 및 이용 승인 상태를 확인하세요.");}
+        XDocument document;
+        try { using var reader=System.Xml.XmlReader.Create(new StringReader(raw),new System.Xml.XmlReaderSettings{DtdProcessing=System.Xml.DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=20_000_000});document=XDocument.Load(reader);}
+        catch(System.Xml.XmlException){throw new InvalidOperationException("법령 API의 XML 응답을 읽지 못했습니다. 인증 및 이용 승인 상태를 확인하세요.");}
+        var error=ResponseError(document);
+        if(error!=""){if(error.Contains("사용자 인증 실패"))Volatile.Write(ref terminalError,error);throw new InvalidOperationException(error);}
+        return document;
     }
     public async Task<List<LawHit>> Search(string q,string target,CancellationToken ct,bool body=false) {
         var args=new Dictionary<string,string>{{"target",target},{"query",q},{"display",body?"30":"15"},{"search",body?"2":"1"}};
@@ -148,6 +172,7 @@ public sealed class LawApi(string oc) {
         return ParseSearch(doc,target);
     }
     public static List<LawHit> ParseSearch(XDocument doc,string target) {
+        var error=ResponseError(doc);if(error!="")throw new InvalidOperationException(error);
         return doc.Descendants().Where(x=>V(x,"현행연혁코드") is not ("연혁" or "시행예정")).Select(x=>new LawHit(V(x,"법령명한글","자치법규명"),V(x,"법령일련번호","자치법규일련번호"),target,V(x,"시행일자"),V(x,"소관부처명","지자체기관명"),V(x,"법령약칭명"))).Where(x=>x.Name!=""&&x.Id!="").Distinct().ToList();
     }
     public async Task<LawHit> Resolve(Citation c,string jurisdiction,CancellationToken ct) {
@@ -157,15 +182,16 @@ public sealed class LawApi(string oc) {
         if(list.Count==0&&target=="ordin"){target="eflaw";list=await Search(name,target,ct);}
         var exact=list.Where(x=>Commands.Normalize(x.Name)==Commands.Normalize(c.Name)||Commands.Normalize(x.Alias)==Commands.Normalize(c.Name)).Where(x=>LawDiscovery.Current(x)).ToList();
         if(target=="ordin")exact=exact.Where(x=>LawDiscovery.InJurisdiction(x,jurisdiction)).ToList();
-        if(list.Count==0)throw new InvalidOperationException("법령 검색 결과가 없습니다. OC 승인·등록 공인 IP 및 API 서비스 권한을 확인하세요.");
+        if(list.Count==0)throw new InvalidOperationException("법령 검색 결과가 없습니다 (인증 오류 응답과 구분됨). 법령명과 시행일을 확인하세요.");
         if(exact.Count!=1)throw new InvalidOperationException("정확한 현행 법령을 하나로 확정하지 못했습니다: "+c.Name+" (후보: "+string.Join(" / ",list.Take(5).Select(x=>x.Name+" "+x.Agency))+")");
         return exact[0];
     }
-    public async Task<XDocument> GetDocument(LawHit hit,CancellationToken ct) {
+    public async Task<XDocument> GetDocument(LawHit hit,CancellationToken ct)=>GetDocument(hit,ct,false);
+    async Task<XDocument> GetDocument(LawHit hit,CancellationToken ct,bool fresh) {
         if(string.IsNullOrWhiteSpace(oc))throw new InvalidOperationException("법제처 OC 인증값을 설정하세요.");
         ct.ThrowIfCancellationRequested();
         string cacheKey=hit.Target+":"+hit.Id+":"+hit.Effective;
-        lock(CacheGate){if(DocCache.TryGetValue(cacheKey,out var entry)&&DateTimeOffset.UtcNow-entry.At<TimeSpan.FromMinutes(10)&&entry.At.ToLocalTime().Date==DateTimeOffset.Now.Date)return new XDocument(entry.Doc);}
+        if(!fresh)lock(CacheGate){if(DocCache.TryGetValue(cacheKey,out var entry)&&DateTimeOffset.UtcNow-entry.At<TimeSpan.FromMinutes(10)&&entry.At.ToLocalTime().Date==DateTimeOffset.Now.Date)return new XDocument(entry.Doc);}
         var args=new Dictionary<string,string>{{"target",hit.Target},{"MST",hit.Id}};if(hit.Target=="eflaw")args["efYd"]=hit.Effective;
         var document=await Request("lawService",args,ct);
         // Cache only an actual law document, never an API error response.
@@ -184,6 +210,7 @@ public sealed class LawApi(string oc) {
     static string Branch(string s)=>string.IsNullOrWhiteSpace(s)?"":Dig(s);
     static string Content(XElement x)=>string.Join("\n",x.DescendantsAndSelf().Where(y=>new[]{"조문내용","조내용","항내용","호내용","목내용"}.Contains(y.Name.LocalName)).Select(y=>y.Value.Trim()).Where(s=>s!="").Distinct());
     public static List<Evidence> ParseArticles(XDocument doc,LawHit hit,Citation c) {
+        var apiError=ResponseError(doc);if(apiError!="")throw new InvalidOperationException(apiError);
         var articles=doc.Descendants().Where(e=>e.Name.LocalName is "조문단위" or "조").Where(x=>V(x,"조문번호")!=""&&V(x,"조문여부")!="전문").ToList();
         var result=new List<Evidence>();
         foreach(var x in articles){
