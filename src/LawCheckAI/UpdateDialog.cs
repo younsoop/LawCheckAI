@@ -58,13 +58,13 @@ public sealed class UpdateDialog:Forms.Form {
     }
     async Task Download(){
         if(release==null||running||release.Version<=current)return;
-        if(Forms.MessageBox.Show(this,"새 버전 설치파일을 내려받아 SHA-256과 크기를 검사합니다. 배포파일은 코드서명되지 않았으므로 출처와 Windows 보안 안내를 확인하세요.\n\n설치 시 LawCheck AI가 종료되며 화면에 입력한 미저장 문안은 보존되지 않습니다. 저장된 환경설정/OC/색인은 유지됩니다. 무설치판을 사용 중이라면 통합 설치 방식으로 전환됩니다. 계속할까요?","업데이트 확인",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Question)!=Forms.DialogResult.Yes)return;
+        if(Forms.MessageBox.Show(this,"새 버전 설치파일을 내려받아 SHA-256과 크기를 검사합니다. 배포파일은 코드서명되지 않았으므로 출처와 Windows 보안 안내를 확인하세요.\n\n설치 시 LawCheck AI가 종료되고 설치 완료 후 새 버전이 자동 실행됩니다. 화면에 입력한 미저장 문안은 보존되지 않습니다. 저장된 환경설정/OC/색인은 유지됩니다. 무설치판을 사용 중이라면 통합 설치 방식으로 전환됩니다. 계속할까요?","업데이트 확인",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Question)!=Forms.DialogResult.Yes)return;
         running=true;install.Enabled=false;close.Text="취소";progress.Visible=true;progress.Value=0;
         status.Text="설치파일 다운로드 및 무결성 확인 중…";
         try{
             var downloaded=await client.Download(release,new Progress<int>(v=>{if(!IsDisposed)progress.Value=Math.Clamp(v,0,100);}),cts.Token);
             if(closingRequested){UpdateClient.Discard(downloaded);return;}
-            if(Forms.MessageBox.Show(this,"설치파일 검증을 완료했습니다. LawCheck AI를 종료하고 설치 프로그램을 실행할까요?","설치 시작",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Information)==Forms.DialogResult.Yes){
+            if(Forms.MessageBox.Show(this,"설치파일 검증을 완료했습니다. LawCheck AI를 종료하고 설치 프로그램을 실행한 후 새 버전을 자동 실행할까요?","설치 시작",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Information)==Forms.DialogResult.Yes){
                 Result=downloaded;running=false;DialogResult=Forms.DialogResult.OK;Close();return;
             }
             UpdateClient.Discard(downloaded);status.Text="설치를 취소했습니다. 현재 버전을 유지합니다.";

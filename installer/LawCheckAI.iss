@@ -1,6 +1,6 @@
 ﻿; Compile from this folder using installer/build-release.ps1.
 #ifndef AppVersion
-  #define AppVersion "0.5.6"
+  #define AppVersion "0.5.7"
 #endif
 #ifndef PublishDir
   #error Supply /DPublishDir
@@ -47,9 +47,18 @@ Name: "{group}\Ollama 설치 및 복구"; Filename: "{app}\ollama_local_start.ba
 [InstallDelete]
 Type: files; Name: "{group}\새 버전 확인.url"
 Type: files; Name: "{group}\새 버전 확인.lnk"
+[Registry]
+Root: HKCU; Subkey: "Software\LawCheckAI\Installer"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"; Flags: uninsdeletevalue
 [Run]
-Filename: "{app}\LawCheckAI.exe"; Description: "LawCheck AI 실행"; Flags: nowait postinstall skipifsilent
+; Old updater and interactive setup automatically start the installed program.
+; New updater waits for Setup to exit and starts the verified installed EXE itself.
+Filename: "{app}\LawCheckAI.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilent; Check: not IsManagedUpdate
 [Code]
+function IsManagedUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:LAWUPDATE|0}') = '1';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Params: String;

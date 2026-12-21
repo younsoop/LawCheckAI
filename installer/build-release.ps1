@@ -51,10 +51,39 @@ try {
     if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Setup executable missing' }
     if ($SmokeInstall) {
         # On CI: install to a unique TEMP directory, with Ollama model download disabled.
-        # This smoke does not start the app or modify user settings and OC files.
+        # Real app restart smoke runs only on the isolated GitHub Actions worker.
         $smoke = Join-Path $workspace 'smoke-install'
         $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/MERGETASKS="!localai,!desktopicon"',"/DIR=`"$smoke`"" -PassThru -Wait
         if ($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke 'LawCheckAI.exe')) -or !(Test-Path (Join-Path $smoke 'www/index.html')) -or !(Test-Path (Join-Path $smoke 'Repair-LocalAI.ps1')) -or !(Test-Path (Join-Path $smoke 'Apply-Update.ps1'))) { throw "Installer smoke failed ($($p.ExitCode))" }
+        & powershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File (Join-Path $smoke 'Apply-Update.ps1') -SelfTest -ExpectedVersion $version -TestInstalledDirectory $smoke
+        Assert-Exit 'Update restart target validation'
+        $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LAWUPDATE=1','/MERGETASKS="!localai,!desktopicon"' -PassThru -Wait
+        if ($p.ExitCode -ne 0) { throw "Managed update installation smoke failed ($($p.ExitCode))" }
+        & powershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File (Join-Path $smoke 'Apply-Update.ps1') -SelfTest -ExpectedVersion $version -TestInstalledDirectory $smoke
+        Assert-Exit 'Managed update retained registered install directory'
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            $nonce=[guid]::NewGuid().ToString('N')
+            $stageDir=Join-Path ([IO.Path]::GetTempPath()) ("LawCheckAI-update-"+$nonce)
+            New-Item -ItemType Directory -Path $stageDir | Out-Null
+            [IO.File]::WriteAllText((Join-Path $stageDir 'update.go'),'go')
+            [IO.File]::WriteAllText((Join-Path $stageDir 'update.ready'),'ready')
+            $app=$null
+            try {
+                $app=Start-Process -FilePath (Join-Path $smoke 'LawCheckAI.exe') -WorkingDirectory $smoke -ArgumentList '--update-ready',$nonce -PassThru
+                $marker=Join-Path $stageDir 'update.started'
+                $watch=[Diagnostics.Stopwatch]::StartNew()
+                while (!(Test-Path -LiteralPath $marker) -and !$app.HasExited -and $watch.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 250 }
+                if ($app.HasExited -or !(Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw) -ne [string]$app.Id) { throw 'Installed application did not confirm WebView startup' }
+                Start-Sleep -Seconds 2
+                if ($app.HasExited) { throw 'Installed application exited after startup' }
+                Write-Host 'PASS installed EXE actually restarted and confirmed WebView readiness'
+            } finally {
+                if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+                Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+
         $uninstall = Get-ChildItem -LiteralPath $smoke -Filter 'unins*.exe' | Select-Object -First 1
         if (!$uninstall) { throw 'Uninstaller missing' }
         $p = Start-Process -FilePath $uninstall.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait

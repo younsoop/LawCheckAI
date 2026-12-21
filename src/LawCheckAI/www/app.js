@@ -34,6 +34,7 @@ $('cancelWriting').onclick=()=>send('cancel');
 $('clearWriting').onclick=()=>send('clearWriting');
 $('openWritingFolder').onclick=()=>send('openWritingFolder');
 $('checkUpdate').onclick=()=>send('checkUpdate');
+$('openUpdateLog').onclick=()=>send('openUpdateLog');
 $('localAiStatus').onclick=()=>send('localAiStatus',{localModel:$('localModel').value.trim()});
 $('localAiRepair').onclick=()=>send('localAiRepair',{localModel:$('localModel').value.trim()});
 $('saveProofreading').onclick=()=>send('saveProofreading',{ai:$('proofreadAi').checked,rules:$('userProofreadRules').value});

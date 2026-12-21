@@ -18,7 +18,13 @@ static class Program {
         using var mutex=new Mutex(true,"Local\\LawCheckAI",out bool first);
         if(!first){if(!startInTray)Forms.MessageBox.Show("LawCheck AI가 이미 실행 중입니다.");return;}
         Forms.Application.EnableVisualStyles();Forms.Application.SetCompatibleTextRenderingDefault(false);
-        Forms.Application.Run(new MainWindow(startInTray));
+        string? marker=null;
+        int markerIndex=Array.IndexOf(args,"--update-ready");
+        if(markerIndex>=0&&markerIndex+1<args.Length&&System.Text.RegularExpressions.Regex.IsMatch(args[markerIndex+1],@"\A[a-f0-9]{32}\z")){
+            var dir=Path.Combine(Path.GetTempPath(),"LawCheckAI-update-"+args[markerIndex+1]);
+            if(File.Exists(Path.Combine(dir,"update.go"))&&File.Exists(Path.Combine(dir,"update.ready")))marker=Path.Combine(dir,"update.started");
+        }
+        Forms.Application.Run(new MainWindow(startInTray,marker));
     }
 }
 public sealed class MainWindow:Forms.Form {
@@ -112,31 +118,58 @@ public sealed class MainWindow:Forms.Form {
             using var process=Process.Start(info);
         }catch{Forms.MessageBox.Show("로컬 AI 도구를 시작하지 못했습니다. Windows PowerShell 및 기관 보안 정책을 확인하세요.");}
     }
+    readonly string? startupMarker;
     bool updating;
-    void CheckUpdate(){
+    static string UpdateLogPath=>Path.Combine(Settings.Root,"update_debug.log");
+    static void UpdateLog(string stage){
+        try{Directory.CreateDirectory(Settings.Root);if(File.Exists(UpdateLogPath)&&new FileInfo(UpdateLogPath).Length>128*1024)File.Move(UpdateLogPath,UpdateLogPath+".previous",true);
+            File.AppendAllText(UpdateLogPath,DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz")+" "+stage+Environment.NewLine);}catch{}
+    }
+    async void CheckUpdate(){
         if(updating||busy||captureBusy){Forms.MessageBox.Show("현재 작업이 끝난 후 다시 시도하세요.");return;}
         var helper=Path.Combine(AppContext.BaseDirectory,"Apply-Update.ps1");
         if(!File.Exists(helper)){Forms.MessageBox.Show("업데이트 도구가 없습니다. 최신 통합 설치 프로그램으로 업데이트하세요.");return;}
         updating=true;popup?.Hide();ShowWindow();
         try{
-            var version=typeof(Program).Assembly.GetName().Version??new Version(0,5,6);
+            var version=typeof(Program).Assembly.GetName().Version??new Version(0,5,7);
             using var dialog=new UpdateDialog(version);
             if(dialog.ShowDialog(this)!=Forms.DialogResult.OK||dialog.Result==null)return;
             var package=dialog.Result;
+            var folder=Path.GetDirectoryName(package.Path)!;
+            var copiedHelper=Path.Combine(folder,"Apply-Update.ps1");
+            var readyFile=Path.Combine(folder,"update.ready");
+            var goFile=Path.Combine(folder,"update.go");
+            var abortFile=Path.Combine(folder,"update.abort");
+            bool helperStarted=false;
+            UpdateLog("업데이트 준비 "+version+" -> "+package.Version);
             try{
+                // Run the helper from the verified staging directory, never from files the installer will replace.
+                File.Copy(helper,copiedHelper,false);
                 var ps=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
-                var info=new ProcessStartInfo(ps){UseShellExecute=true,WorkingDirectory=Path.GetTempPath(),WindowStyle=ProcessWindowStyle.Hidden};
-                foreach(var arg in new[]{"-NoLogo","-NoProfile","-ExecutionPolicy","RemoteSigned","-File",helper,"-Installer",package.Path,"-ExpectedSha256",package.Sha256,"-ParentPid",Environment.ProcessId.ToString()})info.ArgumentList.Add(arg);
+                var info=new ProcessStartInfo(ps){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=folder};
+                foreach(var arg in new[]{"-NoLogo","-NoProfile","-ExecutionPolicy","RemoteSigned","-File",copiedHelper,"-Installer",package.Path,"-ExpectedSha256",package.Sha256,"-ParentPid",Environment.ProcessId.ToString(),"-ExpectedVersion",package.Version.ToString()})info.ArgumentList.Add(arg);
                 using var process=Process.Start(info);
-                if(process==null)throw new InvalidOperationException();
-            }catch{UpdateClient.Discard(package);Forms.MessageBox.Show("설치 준비 도구를 실행하지 못했습니다. 현재 버전을 유지합니다.");return;}
+                if(process==null)throw new InvalidOperationException("업데이트 준비 도구 실행 실패");
+                helperStarted=true;
+                var watch=Stopwatch.StartNew();
+                Send("notice","업데이트 준비 확인 중…");
+                while(!File.Exists(readyFile)&&!process.HasExited&&watch.Elapsed<TimeSpan.FromSeconds(25))await Task.Delay(100);
+                if(process.HasExited||!File.Exists(readyFile))throw new InvalidOperationException("업데이트 준비 도구가 응답하지 않았습니다.");
+                UpdateLog("설치 도구 준비 완료 · 기존 프로그램 종료");
+                File.WriteAllText(goFile,"go");
+            }catch(Exception ex){
+                try{if(helperStarted)File.WriteAllText(abortFile,"abort");else{File.Delete(copiedHelper);UpdateClient.Discard(package);}}catch{}
+                UpdateLog("준비 실패: "+ex.GetType().Name);
+                Forms.MessageBox.Show("업데이트 준비에 실패하여 현재 버전을 유지합니다. 진단 탭의 업데이트 로그를 확인하거나 통합 설치파일을 직접 실행하세요.","LawCheck AI 업데이트 안내");return;
+            }
             exit=true;Close();
         }finally{updating=false;}
     }
-    public MainWindow(bool startInTray=false){
+    public MainWindow(bool startInTray=false,string? updateMarker=null){
+        startupMarker=updateMarker;
         startHidden=startInTray;
         if(startHidden){Opacity=0;ShowInTaskbar=false;}
-        LoadOc();Text="LawCheck AI 0.5.6";Width=1100;Height=820;MinimumSize=new(800,600);StartPosition=Forms.FormStartPosition.CenterScreen;
+        LoadOc();Text="LawCheck AI 0.5.7";Width=1100;Height=820;MinimumSize=new(800,600);StartPosition=Forms.FormStartPosition.CenterScreen;
         Controls.Add(web);
         tray=new(){Icon=System.Drawing.SystemIcons.Information,Visible=true,Text="LawCheck AI"};
         var menu=new Forms.ContextMenuStrip();menu.Items.Add("열기",null,(_,_)=>ShowWindow());menu.Items.Add("새 버전 확인 및 업데이트",null,(_,_)=>CheckUpdate());menu.Items.Add("Ollama 상태 확인 (저장 모델)",null,(_,_)=>LocalAiTool(false));menu.Items.Add("Ollama 설치 및 복구",null,(_,_)=>LocalAiTool(true));menu.Items.Add("단축키 등록 상태",null,(_,_)=>{ShowWindow();SendHotkeyStatus();});menu.Items.Add("최근 검토사항 박스 복사",null,(_,_)=>CopyRecentBox());menu.Items.Add("문자 테두리 박스 복사",null,(_,_)=>CopyRecentBox("text"));menu.Items.Add("Excel용 검토사항 복사",null,(_,_)=>CopyRecentBox("excel-html"));menu.Items.Add("최근 자동 붙여넣기 상태",null,(_,_)=>Forms.MessageBox.Show(lastInsertStatus,"LawCheck AI · 자동 붙여넣기 상태",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Information));menu.Items.Add("검증 취소",null,(_,_)=>cancellation?.Cancel());menu.Items.Add("종료",null,(_,_)=>{if(updating)return;exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
@@ -146,7 +179,7 @@ public sealed class MainWindow:Forms.Form {
             await Init();
             if(startHidden&&!IsDisposed)Hide();
         };
-        FormClosing+=(_,e)=>{if(!exit&&settings.Tray&&e.CloseReason==Forms.CloseReason.UserClosing){e.Cancel=true;Hide();}else{timer.Stop();tray.Visible=false;tray.Dispose();cancellation?.Cancel();activeInputGuard?.Dispose();}};
+        FormClosing+=(_,e)=>{if(updating&&!exit&&e.CloseReason==Forms.CloseReason.UserClosing){e.Cancel=true;return;}if(!exit&&settings.Tray&&e.CloseReason==Forms.CloseReason.UserClosing){e.Cancel=true;Hide();}else{timer.Stop();tray.Visible=false;tray.Dispose();cancellation?.Cancel();activeInputGuard?.Dispose();}};
         timer.Tick+=async (_,_)=>await Watch();
     }
     int RegisterShortcut(HotkeySpec spec){
@@ -262,7 +295,12 @@ public sealed class MainWindow:Forms.Form {
             if(updating)return;
             switch(type){
                 case "checkUpdate":CheckUpdate();break;
-                case "ready":ready=true;SendSettings();timer.Start();SendHotkeyStatus();StartGuidelineStatus();ShowPasteStatus();break;
+                case "openUpdateLog":
+                    if(File.Exists(UpdateLogPath))Process.Start(new ProcessStartInfo(UpdateLogPath){UseShellExecute=true});
+                    else Send("notice","아직 업데이트 진단 로그가 없습니다.");break;
+                case "ready":ready=true;SendSettings();timer.Start();SendHotkeyStatus();StartGuidelineStatus();ShowPasteStatus();
+                    if(startupMarker!=null)try{File.WriteAllText(startupMarker,Environment.ProcessId.ToString());UpdateLog("새 버전 WebView 화면 준비 완료");}catch{UpdateLog("새 버전 준비 신호 기록 실패");}
+                    break;
                 case "retryHotkeys":RegisterShortcuts();SendHotkeyStatus();break;
                 case "pasteStatus":ShowPasteStatus();break;
                 case "saveOc":

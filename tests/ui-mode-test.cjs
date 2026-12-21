@@ -159,7 +159,8 @@ els.localModel.value='gemma3:4b';els.saveSettings.onclick();assert.equal(posted.
 console.log('PASS installed model list, selected repair/test, saved choice, offline refresh and custom model');
 
 els.checkUpdate.onclick();assert.equal(posted.at(-1).type,'checkUpdate');
-console.log('PASS in-app update button');
+els.openUpdateLog.onclick();assert.equal(posted.at(-1).type,'openUpdateLog');
+console.log('PASS in-app update button and diagnostic log');
 
 recv({data:{type:'result',data:{status:'판단 유보',summary:'테스트',sources:[],warnings:[],rewrite:'',proofread:'급여를 확인',proofreadChanges:[{start:2,length:1}],recommendedDraft:'1. 관련 근거\n\n2. 문장 <수정>',recommendedChanges:[{start:"1. 관련 근거\n\n2. 문장 <".length,length:2}]}}});
 assert.equal(els.proofread.textContent,'급여를 확인');

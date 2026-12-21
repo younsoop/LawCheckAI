@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 
 namespace LawCheckAI;
 public sealed record UpdateRelease(Version Version,string Tag,bool Preview,string Notes,string Published,long SetupBytes,string? AssetDigest,bool Ready);
-public sealed record VerifiedUpdate(string Path,string Sha256);
+public sealed record VerifiedUpdate(string Path,string Sha256,Version Version);
 public sealed class UpdateClient {
     const string Repo="younsoop/LawCheckAI";
     static readonly Uri ManifestUri=new($"https://raw.githubusercontent.com/{Repo}/main/update-manifest.json");
@@ -153,7 +153,7 @@ public sealed class UpdateClient {
             token.ThrowIfCancellationRequested();
             // Preserve Windows' downloaded-file security warning for the unsigned setup.
             if(OperatingSystem.IsWindows())File.WriteAllText(file+":Zone.Identifier","[ZoneTransfer]\r\nZoneId=3\r\n");
-            return new(file,expected);
+            return new(file,expected,release.Version);
         }catch{try{Directory.Delete(folder,true);}catch{}throw;}
     }
     public static void Discard(VerifiedUpdate? update){if(update!=null)try{File.Delete(update.Path);Directory.Delete(Path.GetDirectoryName(update.Path)!);}catch{}}

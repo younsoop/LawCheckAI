@@ -36,7 +36,7 @@ public static class UpdateTests {
         fake.ApiCode=HttpStatusCode.OK;
 
         var update=await client.Download(checkedRelease,null,CancellationToken.None);
-        try{Assert(File.ReadAllBytes(update.Path).SequenceEqual(data)&&update.Sha256==sha,"download size and SHA-256 verification");}
+        try{Assert(File.ReadAllBytes(update.Path).SequenceEqual(data)&&update.Sha256==sha&&update.Version==checkedRelease.Version,"download size, version and SHA-256 verification");}
         finally{UpdateClient.Discard(update);}
         Assert(!File.Exists(update.Path),"discard removes verified package");
         fake.Hash=new string('0',64);
