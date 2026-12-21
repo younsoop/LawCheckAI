@@ -37,7 +37,7 @@ public static class LawDiscovery {
         ["부양의무자"],["확인조사"],["급여환수","비용징수","부정수급"],["긴급복지","긴급지원"],
         ["교정시설","교도소","구치소"],["개인정보","개인정보보호"],["행정대집행"],["행정처분"],["의견제출","사전통지"],
         ["도로점용","무단점용"],["농지전용","불법농지전용"],["산지전용","불법산지전용"],["공유재산"],["폐기물","불법투기"],
-        ["장애인연금"],["기초연금"],["한부모가족"],["사회보장급여"],["장애인등록"],["공공임대주택"],
+        ["장애인연금","장애인급여","장애수당","장애아동수당"],["기초연금"],["한부모가족","한부모양육비","한부모아동양육비","아동양육비"],["사회보장급여"],["장애인등록"],["공공임대주택"],
         ["건축허가","건축신고"],["임대차"],["정보공개"],["과태료"],["체납처분"],["행정심판"],["주민등록"]
     ];
     // Scope comes from explicit domain signals, never generic welfare terminology alone.
@@ -51,12 +51,16 @@ public static class LawDiscovery {
         Add("의료급여법","의료급여");
         Add("주거급여법","주거급여");
         Add("기초연금법","기초연금");
-        Add("장애인연금법","장애인연금");
-        Add("한부모가족지원법","한부모가족");
+        Add("장애인연금법","장애인연금","장애인급여");
+        Add("장애인복지법","장애인복지","장애인급여","장애수당","장애아동수당");
+        Add("한부모가족지원법","한부모가족","한부모양육비","한부모아동양육비","한부모");
         Add("긴급복지지원법","긴급복지");
         if(laws.Count==0&&norm.Contains("부양의무자"))Add("국민기초생활 보장법","부양의무자");
         return laws.Distinct().ToArray();
     }
+    public static string Family(string name)=>Regex.Replace(Commands.Normalize(name),@"시행령$|시행규칙$","");
+    public static string Family(Evidence source)=>Family(Commands.Cite(source.Label)?.Name??"");
+    public static string[] Families(LawSearchPlan plan)=>(plan.PrimaryLaws??[]).Select(Family).Distinct().ToArray();
     static bool Scoped(LawSearchPlan plan)=>plan.PrimaryLaws is {Length:>0};
     static bool InScope(Evidence e,LawSearchPlan plan)=>!Scoped(plan)||
         plan.PrimaryLaws!.Any(n=>Commands.Normalize(n)==Commands.Normalize(Commands.Cite(e.Label)?.Name??""));
@@ -74,6 +78,11 @@ public static class LawDiscovery {
             }
         }
         var primary=PrimaryFamilies(norm);
+        // Action vocabulary (not dates or user prose) drives relevance across all named programs.
+        if(primary.Length>0&&ReviewHints.IsBenefitChange(document+" "+explicitKeywords)){
+            groups.Insert(0,["급여 변경","급여변경","급여의변경","복지급여의변경","지급액변경","변동","증액","감액","재결정"]);
+            if(ReviewHints.HasAny(norm,"환수","반환","과오지급","과다지급","정산"))groups.Insert(0,["환수","반환","비용징수","과잉지급","과다지급","잘못지급"]);
+        }
         if(primary.Length>0){
             if(norm.Contains("선정기준"))groups.Add(["선정기준","선정 기준"]);
             if(norm.Contains("지급액")||norm.Contains("급여액"))groups.Add(["지급액","급여액","급여 금액"]);
@@ -98,6 +107,10 @@ public static class LawDiscovery {
             if(Matches(text,group))score+=Generic(group[0])?5:8;
             if(group.Any(t=>label.Contains(Commands.Normalize(t),StringComparison.Ordinal)))score+=2;
         }
+        if(plan.Groups.Any(g=>g[0] is "급여 변경" or "환수")){
+            var header=text.Length>100?text[..100]:text;
+            foreach(var g in plan.Groups.Where(g=>g[0] is "급여 변경" or "환수"))if(Matches(header,g))score+=24;
+        }
         if(Scoped(plan)&&InScope(e,plan)&&score>0){
             var title=Commands.Normalize(Commands.Cite(e.Label)?.Name??"");
             if(plan.PrimaryLaws!.Any(n=>!n.EndsWith("시행령")&&!n.EndsWith("시행규칙")&&Commands.Normalize(n)==title))score+=3;
@@ -109,6 +122,8 @@ public static class LawDiscovery {
         if(!Scoped(plan))return Score(e,plan)>=5;
         var body=Commands.Normalize(e.Text);
         // Generic selection/payment/recipient matches cannot alone establish relevance.
+        var actions=plan.Groups.Where(g=>g[0] is "급여 변경" or "환수").ToArray();
+        if(actions.Length>0)return actions.Any(g=>Matches(body,g));
         var substantive=plan.Groups.Where(g=>!Generic(g[0])).ToArray();
         return (substantive.Length==0?plan.Groups:substantive).Any(g=>Matches(body,g));
     }
@@ -117,6 +132,27 @@ public static class LawDiscovery {
             .GroupBy(x=>Commands.Normalize(x.e.Label)).Select(g=>g.OrderByDescending(x=>x.score).First())
             .OrderByDescending(x=>x.score).ThenBy(x=>x.e.Label,StringComparer.Ordinal).Select(x=>x.e).ToList();
         if(!Scoped(plan))return ranked.Take(limit).ToList();
+        var families=Families(plan);
+        if(families.Length>1){
+            var picks=new List<Evidence>();
+            var actionGroups=plan.Groups.Where(g=>g[0] is "급여 변경" or "환수").ToArray();
+            foreach(var family in families){
+                var bucket=ranked.Where(e=>Family(e)==family).ToList();
+                foreach(var action in actionGroups){
+                    var hit=bucket.FirstOrDefault(e=>Matches(Commands.Normalize(e.Text),action));
+                    if(hit!=null&&!picks.Contains(hit))picks.Add(hit);
+                }
+                foreach(var hit in bucket.Take(2))if(picks.Count(e=>Family(e)==family)<2&&!picks.Contains(hit))picks.Add(hit);
+            }
+            // Round robin, so prolific legislation cannot crowd out another program.
+            var result=new List<Evidence>();
+            for(int round=0;round<2;round++)
+                foreach(var family in families){
+                    var item=picks.Where(e=>Family(e)==family).Skip(round).FirstOrDefault();
+                    if(item!=null)result.Add(item);
+                }
+            return result.Take(Math.Max(limit,Math.Min(families.Length*2,16))).ToList();
+        }
         // Reserve the strongest matching article of each primary Act before filling by relevance.
         var first=new List<Evidence>();
         foreach(var name in plan.PrimaryLaws!.Where(n=>!n.EndsWith("시행령")&&!n.EndsWith("시행규칙"))){

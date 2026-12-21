@@ -44,9 +44,10 @@ public sealed class UpdateDialog:Forms.Form {
         try{
             release=await client.Check(cts.Token);
             versions.Text=$"현재 버전  {current}     ·     배포 버전  {release.Version}";
-            status.Text=release.Version<=current?"현재 프로그램이 최신 버전입니다.":
+            status.Text=release.Version<=current?"확인된 배포 버전이 현재 버전 이하입니다.":
                 release.Ready?$"새 버전 발견 · {(release.Preview?"시험 배포":"정식 배포")} · {release.SetupBytes/1048576.0:F1} MB":"새 버전이 있지만 설치파일이 아직 준비되지 않았습니다.";
-            notes.Text=(release.Preview?"[시험 배포]\r\n":"[정식 배포]\r\n")+(string.IsNullOrWhiteSpace(release.Notes)?"등록된 변경 내역이 없습니다.":release.Notes.Replace("\n","\r\n"));
+            retry.Visible=true;manual.Visible=true;
+            notes.Text=release.Verification+"\r\n\r\n"+(release.Preview?"[시험 배포]\r\n":"[정식 배포]\r\n")+(string.IsNullOrWhiteSpace(release.Notes)?"등록된 변경 내역이 없습니다.":release.Notes.Replace("\n","\r\n"));
             install.Enabled=release.Ready&&release.Version>current;
         }catch(OperationCanceledException){status.Text=cts.IsCancellationRequested?"취소했습니다.":"버전 확인 시간이 초과되었습니다.";}
         catch(Exception ex){

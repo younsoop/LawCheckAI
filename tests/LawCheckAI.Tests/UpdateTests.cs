@@ -26,14 +26,19 @@ public static class UpdateTests {
         fake.Manifest=JsonSerializer.Serialize(new{schema=1,repository="younsoop/LawCheckAI",tag="v0.5.10",prerelease=true,published="2026-12-21",notes="정적 정보",setupBytes=3,sha256=sha});
         fake.ApiCode=HttpStatusCode.Forbidden;
         var staticRelease=await client.Check(CancellationToken.None);
-        Assert(staticRelease.Version==checkedRelease.Version&&staticRelease.AssetDigest==sha&&staticRelease.Notes=="정적 정보"&&fake.ApiCalls==1,"static update works without REST API, including 403 scenario");
+        Assert(staticRelease.Version==checkedRelease.Version&&staticRelease.AssetDigest==sha&&staticRelease.Notes=="정적 정보"&&fake.ApiCalls==2,"static update works when REST API returns 403");
         fake.Manifest="{\"schema\":99}";
         fake.ApiCode=HttpStatusCode.OK;
-        Assert((await client.Check(CancellationToken.None)).Version==checkedRelease.Version&&fake.ApiCalls==2,"invalid manifest falls back to API");
+        Assert((await client.Check(CancellationToken.None)).Version==checkedRelease.Version&&fake.ApiCalls==3,"invalid manifest falls back to API");
         fake.Manifest=null;fake.ApiCode=HttpStatusCode.Forbidden;
         bool denied=false;try{await client.Check(CancellationToken.None);}catch(InvalidOperationException ex){denied=ex.Message.Contains("HTTP 403")&&ex.Message.Contains("HTTP 404");}
         Assert(denied,"both channels denied show separate diagnostic statuses");
         fake.ApiCode=HttpStatusCode.OK;
+        fake.Manifest=JsonSerializer.Serialize(new{schema=1,repository="younsoop/LawCheckAI",tag="v0.5.9",prerelease=true,published="2026-12-21",notes="old",setupBytes=3,sha256=sha});
+        var refreshed=await client.Check(CancellationToken.None);
+        Assert(refreshed.Version==new Version(0,5,10)&&refreshed.Verification.Contains("0.5.9")&&fake.FreshRaw&&fake.FreshApi,"stale manifest compared with REST, fresh cache keys");
+        fake.Manifest=JsonSerializer.Serialize(new{schema=1,repository="younsoop/LawCheckAI",tag="v0.5.10",prerelease=true,published="2026-12-21",notes="conflict",setupBytes=4,sha256=sha});
+        await Rejected(async()=>{await client.Check(CancellationToken.None);},"conflicting same-version metadata blocks installation");
 
         var update=await client.Download(checkedRelease,null,CancellationToken.None);
         try{Assert(File.ReadAllBytes(update.Path).SequenceEqual(data)&&update.Sha256==sha&&update.Version==checkedRelease.Version,"download size, version and SHA-256 verification");}
@@ -50,11 +55,11 @@ public static class UpdateTests {
         Assert(duplicate,"duplicate checksum rejected");
     }
     sealed class FakeHandler(string json,string hash,byte[] data):HttpMessageHandler {
-        public string Hash=hash;public bool Redirect;public string? Manifest;public HttpStatusCode ApiCode=HttpStatusCode.OK;public int RawCalls,ApiCalls;
+        public string Hash=hash;public bool Redirect;public string? Manifest;public HttpStatusCode ApiCode=HttpStatusCode.OK;public int RawCalls,ApiCalls;public bool FreshRaw,FreshApi;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct){
             var uri=req.RequestUri!;HttpResponseMessage res=new(HttpStatusCode.OK);
-            if(uri.Host=="raw.githubusercontent.com"){RawCalls++;if(Manifest==null){res.StatusCode=HttpStatusCode.NotFound;res.Content=new StringContent("");}else res.Content=new StringContent(Manifest);}
-            else if(uri.Host=="api.github.com"){ApiCalls++;res.StatusCode=ApiCode;res.Content=new StringContent(json);}
+            if(uri.Host=="raw.githubusercontent.com"){RawCalls++;FreshRaw=uri.Query.Contains("_lc=");if(Manifest==null){res.StatusCode=HttpStatusCode.NotFound;res.Content=new StringContent("");}else res.Content=new StringContent(Manifest);}
+            else if(uri.Host=="api.github.com"){ApiCalls++;FreshApi=uri.Query.Contains("_lc=");res.StatusCode=ApiCode;res.Content=new StringContent(json);}
             else if(uri.AbsolutePath.EndsWith("SHA256SUMS.txt"))res.Content=new StringContent(Hash+"  LawCheckAI_Setup.exe\n");
             else if(Redirect){res.StatusCode=HttpStatusCode.Redirect;res.Headers.Location=new Uri("https://example.com/malicious.exe");}
             else if(uri.Host=="github.com")res.Content=new ByteArrayContent(data);

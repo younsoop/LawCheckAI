@@ -554,6 +554,23 @@ try{
 }finally{Directory.Delete(writingDir,true);}
 var proofBox=ReviewBox.Create(draftFinding with{ProofreadNotes=spellingFixed.Notes,WritingReferences="가상 참고 3쪽",Proofread=spellingFixed.Text},false);
 Assert(proofBox.PlainText.Contains("교정 내역 및 권장 표현")&&proofBox.PlainText.Contains("가상 참고 3쪽"),"review box includes proofread reasons and reference pages");
+// v0.5.10: multiple named programs, notification vs entitlement and source coverage.
+const string multiNotice="2026년 12월 복지대상자 급여(장애인급여, 한부모양육비, 기초연금)를 지급함에 있어 소득인정액 변동 등에 따른 급여 증액 및 환수 대상자를 붙임과 같이 알려드리니 급여지급 업무에 참고하시기 바랍니다.";
+var multiPlan=LawDiscovery.Plan(multiNotice);
+var multiFamilies=LawDiscovery.Families(multiPlan);
+Assert(multiFamilies.Order().SequenceEqual(new[]{"기초연금법","장애인복지법","장애인연금법","한부모가족지원법"}.Order()),"all explicit benefits recognized including ambiguous disability");
+Assert(ReviewHints.IsChangeNotice(multiNotice)&&ReviewHints.ContextSummary(multiNotice).Contains("2026년 12월")&&ReviewHints.BenefitCheckPoints(multiNotice).Contains("가구"),"notice purpose month and possible factors");
+Assert(!multiPlan.Terms.Any(t=>t.Contains("2026"))&&multiPlan.Groups.Any(g=>g[0]=="환수"),"date excluded from public search; action terms added");
+var multiEvidence=multiFamilies.SelectMany((f,i)=>Enumerable.Range(1,3).Select(j=>new Evidence("MS"+i+j,new Citation(f,j+"조").Label,"가상 급여의 변경 또는 환수에 관한 테스트 근거","20200101",""))).ToArray();
+var multiRanking=LawDiscovery.Rank(multiEvidence,multiPlan);
+Assert(multiRanking.Select(LawDiscovery.Family).Distinct().Count()==4&&multiRanking.Count==8,"balanced source coverage across all four law families");
+var multiDraft=Reviewer.WithRecommendedDraft(new Finding("판단 유보","업무 통보","",[],[]),multiNotice,true);
+Assert(multiDraft.RecommendedDraft.Contains("지급과 관련하여")&&multiDraft.RecommendedDraft.Contains("급여 지급 업무")&&!multiDraft.RecommendedDraft.Contains("관련 근거")&&!multiDraft.RecommendedDraft.Contains("가구"),"notice wording preserves actual stated reasons without invented citations or factors");
+var multiProfile=new GuidelineProfile(multiNotice);
+Assert(multiProfile.FocusMulti&&multiProfile.Domains.Length==4&&multiProfile.Priority("2026 주거급여 사업안내.pdf")==0,"explicit multiple guidelines do not expand by shared income term");
+var multiQuote=new Evidence("S1","가상법 제1조","가상 급여 변경 사유 확인","20200101","");
+var groundedJson=System.Text.Json.JsonSerializer.SerializeToElement(new{opinions=new[]{new{id="S1",quote="급여 변경 사유",opinion="실제 사유를 확인하세요."},new{id="S9",quote="급여 변경 사유",opinion="다른 분야의 미확인 근거"}}});
+Assert(Reviewer.GroundedLawOpinion(groundedJson,[multiQuote])=="실제 사유를 확인하세요. [S1]","only own batch source with verified excerpt accepted");
 await UpdateTests.Run();
 CorrectionDiffTests.Run();
 Console.WriteLine("All tests passed.");

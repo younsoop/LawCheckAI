@@ -1,6 +1,6 @@
 ﻿; Compile from this folder using installer/build-release.ps1.
 #ifndef AppVersion
-  #define AppVersion "0.5.9"
+  #define AppVersion "0.5.10"
 #endif
 #ifndef PublishDir
   #error Supply /DPublishDir
