@@ -505,6 +505,28 @@ Assert(Proofreading.Apply("가상회계년도자료","").RulesApplied==0,"no sub
 bool badDictionary=false;
 try{Proofreading.ParseUser("3건 => 4건");}catch(InvalidOperationException){badDictionary=true;}
 Assert(badDictionary,"user dictionary numeric safety");
+// Synthetic public-language regression: never include actual case names or personal records.
+const string multiSpelling="- 가상 대상자는 정비대상자임. 가장역할을 하게되었음.\n- 경제적 어려움 뿐만 아니라 갈등 ,관계가 악화 되었고 몇십년째 산지 오래 되었다고 함.\n- 통장거래내역을 살펴 본 결과 주소를 둔적이 없으며, 등•초본과 인족공제내역, 등록내역을 확인함.";
+var multiFixed=Proofreading.Apply(multiSpelling,"");
+Assert(multiFixed.Text.Contains("정비 대상자임")&&multiFixed.Text.Contains("가장 역할을 하게 되었음")&&multiFixed.Text.Contains("어려움뿐만 아니라")&&multiFixed.Text.Contains("갈등, 관계가 악화되었고 몇십 년째 산 지 오래되었다고")&&multiFixed.Text.Contains("통장 거래 내역을 살펴본")&&multiFixed.Text.Contains("둔 적이")&&multiFixed.Text.Contains("등·초본과 인적공제 내역, 등록 내역"),"multi-paragraph factual spelling and punctuation regression");
+Assert(Proofreading.Apply(multiFixed.Text,"").RulesApplied==0,"corrected document is idempotent");
+var offlineMulti=await new Reviewer(new Settings{AiMode="law"},"","").Run("쳇공문_",multiSpelling,true,CancellationToken.None);
+Assert(offlineMulti.Proofread==multiFixed.Text&&offlineMulti.RecommendedDraft.EndsWith(multiFixed.Text)&&offlineMulti.RecommendedChanges is {Length:>0}&&!offlineMulti.DraftIsOriginal,"offline recommendation contains real corrections and highlights");
+var unchangedDraft=Reviewer.WithRecommendedDraft(new Finding("판단 유보","검토","",[],[],Proofread:"가상 문장.",ProofreadStatus:"AI 검토: 변경 제안 없음"),"가상 문장.",true);
+Assert(unchangedDraft.DraftIsOriginal&&unchangedDraft.DraftNotice.Contains("원문 유지")&&unchangedDraft.RecommendedChanges is {Length:0},"unchanged AI result not called a correction");
+int segmentCalls=0;
+var segmented=await ProofreadSegments.RunAsync("- 자료 3건을 확인하였슴니다.\r\n- 자료 5건을 확인하였슴니다.\n- 가상 문서.",(chunk,ct)=>{
+    segmentCalls++;
+    return Task.FromResult(segmentCalls==1?"자료 3건을 확인하였습니다.":segmentCalls==2?"자료 6건을 확인하였습니다.":chunk);
+},CancellationToken.None);
+Assert(segmented.Total==3&&segmented.Completed==2&&segmented.Text=="- 자료 3건을 확인하였습니다.\r\n- 자료 5건을 확인하였슴니다.\n- 가상 문서.","section failure retains text, bullet order, numeric data and completed corrections");
+Assert(ProofreadSegments.Validate("가상 기록을 확인하였으나 결과는 미확정 상태이므로 나중에 다시 검토할 계획입니다.","결정 완료").Text=="","large content deletion rejected");
+Assert(ProofreadSegments.Validate("「가상 자료」를 확인합니다.","「가상 기록」을 확인합니다.").Text=="","quoted document name preserved");
+var longSegment=string.Join(" ",Enumerable.Repeat("가상 문서 안내 문장입니다.",100));
+var longResult=await ProofreadSegments.RunAsync(longSegment,(chunk,ct)=>Task.FromResult(chunk),CancellationToken.None);
+Assert(longResult.Total>1&&longResult.Text==longSegment,"long text splits without dropping spaces or content");
+var segmentLimit=await ProofreadSegments.RunAsync(string.Join("\n",Enumerable.Repeat("- 가상 문장입니다.",10)),(chunk,ct)=>Task.FromResult(chunk),CancellationToken.None);
+Assert(segmentLimit.Total==10&&segmentLimit.Completed==8&&segmentLimit.Reason.Contains("한도"),"bounded document proofreading and honest partial result");
 var writingDir=Path.Combine(Path.GetTempPath(),"LawCheckAI-writing-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(writingDir);
 try{
     File.WriteAllText(Path.Combine(writingDir,"가상공문편람.txt"),"맞춤법 띄어쓰기 문장 표현 공공언어 문서 작성의 가상 참고자료.");
