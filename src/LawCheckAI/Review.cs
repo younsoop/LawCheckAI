@@ -10,7 +10,7 @@ using System.Net.Http.Json;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 namespace LawCheckAI;
-public record Finding(string Status,string Summary,string Rewrite,List<Evidence> Sources,List<string> Warnings,string ManualPrompt="",string Candidates="",string CheckPoints="",List<GuidelineEvidence>? Guidelines=null,string Proofread="",string ProofreadStatus="",string RecommendedDraft="",string DraftNotice="",List<string>? DraftBasisIds=null,bool DraftIsOriginal=false,string ProofreadNotes="",string WritingReferences="",bool BlockLegalDraft=false){
+public record Finding(string Status,string Summary,string Rewrite,List<Evidence> Sources,List<string> Warnings,string ManualPrompt="",string Candidates="",string CheckPoints="",List<GuidelineEvidence>? Guidelines=null,string Proofread="",string ProofreadStatus="",string RecommendedDraft="",string DraftNotice="",List<string>? DraftBasisIds=null,bool DraftIsOriginal=false,string ProofreadNotes="",string WritingReferences="",bool BlockLegalDraft=false,CorrectionRange[]? ProofreadChanges=null,CorrectionRange[]? RewriteChanges=null,CorrectionRange[]? RecommendedChanges=null){
     public GuidelineFileGroup[] GuidelineGroups=>GuidelineDisplay.Group(Guidelines ?? []);
     public string[] DisplayWarnings=>Warnings.Select(GuidelineDisplay.WarningLabel).ToArray();
 }
@@ -108,13 +108,14 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
     // or the specifically checked correction-inquiry clause pair.
     public static Finding WithRecommendedDraft(Finding result,string body,bool consent){
         if(!consent||string.IsNullOrWhiteSpace(body)||SafeProofread(body,body)=="")return result;
-        if(result.BlockLegalDraft)return result with{Rewrite="",RecommendedDraft="",DraftBasisIds=[],DraftNotice="인용 조항의 존재 또는 적용 적합성이 확인되지 않아 공문 수정 문안 생성을 중단했습니다. 검토 의견을 먼저 확인하세요."};
+        if(result.BlockLegalDraft)return result with{Rewrite="",RecommendedDraft="",RewriteChanges=[],RecommendedChanges=[],DraftBasisIds=[],DraftNotice="인용 조항의 존재 또는 적용 적합성이 확인되지 않아 공문 수정 문안 생성을 중단했습니다. 검토 의견을 먼저 확인하세요."};
         if(!string.IsNullOrWhiteSpace(result.ManualPrompt))
             return result with{DraftNotice="수동 AI 검토 요청문에서 공문 표현도 검토하세요. 법적 근거는 별도 확인이 필요합니다."};
         string wording=SafeProofread(body,result.Proofread);
         // A deterministic, meaning-preserving phrase edit for the common inquiry.
         // It edits only matching words, never replaces the rest of the document.
         string original=body.Trim();
+        result=result with{ProofreadChanges=CorrectionDiff.Compare(original,result.Proofread)};
         string template=ReviewHints.IsCorrectionInquiry(original)?
             original.Replace("급여 적정성 확인을 위하여","급여 적정성을 확인하기 위하여",StringComparison.Ordinal)
                     .Replace("수용 여부 등 필요한 자료","수용 여부 등 확인에 필요한 자료",StringComparison.Ordinal):original;
@@ -135,7 +136,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
                 rewrite=rewrite[..^original.Length]+wording;
             if(originalOnly)
                 rewrite="※ 표현 교정 미완료 · 원문 유지 검토용 초안\n\n"+rewrite;
-            return result with{Rewrite=rewrite,DraftIsOriginal=originalOnly};
+            return result with{Rewrite=rewrite,DraftIsOriginal=originalOnly,RewriteChanges=CorrectionDiff.ForDraft(rewrite,wording,CorrectionDiff.Compare(original,wording))};
         }
         // Never list all retrieved candidates as if applicable. Only use the previously
         // approved basis IDs or the known conditional pair, both from actual official texts.
@@ -143,7 +144,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         if(basis.Count==0&&result.Status!="부적합")basis=ReviewHints.ConditionalSources(body,result.Sources);
         string related=basis.Count>0?LawOrder.RelatedLines(basis):"  (적용 근거 미확인 — 확인 후 기재)";
         string draft=(originalOnly?"※ 표현 교정 미완료 · 원문 유지 검토용 초안\n\n":"")+"1. 관련 근거 (적용 여부 확인 필요)\n"+related+"\n\n2. "+wording;
-        return result with{RecommendedDraft=draft,DraftIsOriginal=originalOnly,DraftNotice=(originalOnly?"표현 교정 미완료 · 원문을 그대로 유지한 검토용 초안":ruleApplied?"기본 공문 표현 정리":result.ProofreadStatus.StartsWith("로컬 규칙",StringComparison.Ordinal)&&!result.ProofreadStatus.Contains("AI 보완 검토 완료")&&!result.ProofreadStatus.Contains("AI 교정 제안")&&wording!=original?"로컬 규칙 교정 제안":wording==original?"AI 표현 검토: 변경 제안 없음":"AI 공문 표현 정리")+" · 요청 권한·적용 요건을 확인한 경우에만 사용하세요."+(basis.Count==0?" 법적 근거 미확인.": " 법령 원문은 조회되었으나 최종 적용 판단은 별도 확인이 필요합니다.")};
+        return result with{RecommendedDraft=draft,RecommendedChanges=CorrectionDiff.ForDraft(draft,wording,CorrectionDiff.Compare(original,wording)),DraftIsOriginal=originalOnly,DraftNotice=(originalOnly?"표현 교정 미완료 · 원문을 그대로 유지한 검토용 초안":ruleApplied?"기본 공문 표현 정리":result.ProofreadStatus.StartsWith("로컬 규칙",StringComparison.Ordinal)&&!result.ProofreadStatus.Contains("AI 보완 검토 완료")&&!result.ProofreadStatus.Contains("AI 교정 제안")&&wording!=original?"로컬 규칙 교정 제안":wording==original?"AI 표현 검토: 변경 제안 없음":"AI 공문 표현 정리")+" · 요청 권한·적용 요건을 확인한 경우에만 사용하세요."+(basis.Count==0?" 법적 근거 미확인.": " 법령 원문은 조회되었으나 최종 적용 판단은 별도 확인이 필요합니다.")};
     }
     async Task<Finding> RunPrimary(Command c,string doc,bool consent,CancellationToken ct,Action<string>? report){
         if(doc.Length>30000||c.Query.Length>30000||Commands.Sensitive(doc+" "+c.Query))throw new InvalidOperationException("문서 길이 및 개인정보 여부를 확인하세요.");
@@ -175,7 +176,8 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             LocalProofread local;
             try{local=Proofreading.Apply(body,settings.UserProofreadRules);}
             catch(InvalidOperationException){local=Proofreading.Apply(body,"");result=result with{Warnings=result.Warnings.Append("사용자 교정 사전 형식 오류: 기본 규칙만 적용했습니다. 환경설정을 확인하세요.").ToList()};}
-            string accepted=SafeProofread(body,result.Proofread);
+            string previousProofread=SafeProofread(body,result.Proofread);
+            string accepted=previousProofread;
             string aiState=result.ProofreadStatus;
             if(!result.BlockLegalDraft&&settings.ProofreadAi&&settings.AiMode is ("local" or "openai")&&accepted==""){
                 // An independent wording request is bounded to one call. Only local AI receives public reference extracts.
@@ -215,6 +217,8 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             }
             if(accepted=="")accepted=local.RulesApplied>0?SafeProofread(body,local.Text):"";
             string localState=local.RulesApplied>0?$"로컬 규칙 {local.RulesApplied}건 교정 제안":"로컬 규칙 일치 오류 없음 (전체 맞춤법 검사 아님)";
+            if(!result.BlockLegalDraft&&accepted!=""&&previousProofread!=""&&result.Rewrite.EndsWith("\n\n2. "+previousProofread,StringComparison.Ordinal))
+                result=result with{Rewrite=result.Rewrite[..^previousProofread.Length]+accepted};
             result=result with{Proofread=result.BlockLegalDraft?"":accepted,ProofreadNotes=local.Notes,ProofreadStatus=localState+(aiState!=""?" · "+aiState:"")+(result.BlockLegalDraft?" · 인용 근거 확인 전 교정 문안 표시 보류":"")};
         }
         // Preserve local guideline workflow without another command. Never transmit guideline text to cloud AI.
@@ -227,6 +231,8 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
                 if(guide.Status!="지침 · 적합")result=result with{Rewrite="",Status=result.Status=="적합"?"판단 유보":result.Status};
             }catch(InvalidOperationException ex){result=result with{Warnings=result.Warnings.Append("지침 검토: "+ex.Message).ToList(),Rewrite="",Status=result.Status=="적합"?"판단 유보":result.Status};}
         }
+        var changes=CorrectionDiff.Compare(body.Trim(),result.Proofread);
+        result=result with{ProofreadChanges=changes,RewriteChanges=CorrectionDiff.ForDraft(result.Rewrite,result.Proofread,changes)};
         if(!grounds&&prose)result=WithRecommendedDraft(result,body,consent);
         return result;
     }
@@ -448,6 +454,6 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         if(string.IsNullOrWhiteSpace(summary))summary="AI가 구체적인 검토 의견을 반환하지 않았습니다. 확인된 원문과 추가 확인 사항을 검토하세요.";
         if(originalEvidence.Count>0)summary="기존 인용 조항 검토:\n"+audit.Summary+"\n\n"+summary;
         if(partialReview)summary="일부 공식 원문만 AI 검토했습니다. 법적 적합성은 판단 유보합니다.\n"+summary;
-        return new(status,summary,rewrite,evidence,warnings,Candidates:candidateInfo,CheckPoints:checkPoints,Proofread:proofread,ProofreadStatus:proofreadStatus,DraftBasisIds:draftBasisIds,BlockLegalDraft:blockDraft);
+        return new(status,summary,rewrite,evidence,warnings,Candidates:candidateInfo,CheckPoints:checkPoints,Proofread:proofread,ProofreadStatus:proofreadStatus,DraftBasisIds:draftBasisIds,BlockLegalDraft:blockDraft,ProofreadChanges:CorrectionDiff.Compare(doc.Trim(),proofread),RewriteChanges:CorrectionDiff.ForDraft(rewrite,proofread,CorrectionDiff.Compare(doc.Trim(),proofread)));
     }
 }

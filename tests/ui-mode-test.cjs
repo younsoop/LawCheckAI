@@ -1,10 +1,10 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const html=fs.readFileSync('src/LawCheckAI/www/index.html','utf8'), js=fs.readFileSync('src/LawCheckAI/www/app.js','utf8');
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
-const make=()=>({value:'',textContent:'',checked:false,hidden:false,disabled:false,children:[],classList:{toggle(){}},addEventListener(){},setAttribute(){},replaceChildren(){this.children=[]},append(x){this.children.push(x)},focus(){},dispatchEvent(){},showModal(){this.open=true},close(){this.open=false}});
+const make=()=>({value:'',_text:'',get textContent(){return this._text+this.children.map(x=>x.textContent).join('')},set textContent(v){this._text=String(v);this.children=[]},checked:false,hidden:false,disabled:false,children:[],classList:{toggle(){}},addEventListener(){},setAttribute(){},replaceChildren(){this.children=[]},append(x){this.children.push(x)},focus(){},dispatchEvent(){},showModal(){this.open=true},close(){this.open=false}});
 const els=Object.fromEntries(ids.map(id=>[id,make()]));els.aiMode.value='local';
 let recv,posted=[];
-const document={getElementById:id=>{assert(els[id], 'missing id '+id);return els[id]},addEventListener(){},querySelectorAll:()=>[],createElement:make,activeElement:null};
+const document={getElementById:id=>{assert(els[id], 'missing id '+id);return els[id]},addEventListener(){},querySelectorAll:()=>[],createElement:make,createTextNode:text=>({textContent:text}),activeElement:null};
 vm.runInNewContext(js,{window:{chrome:{webview:{postMessage:m=>posted.push(m),addEventListener:(e,cb)=>recv=cb}}},document,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},Event:class{}});
 assert.equal(posted[0].type,'ready');
 for(const mode of ['local','law','manual','openai']){
@@ -147,3 +147,11 @@ console.log('PASS local AI status and repair buttons');
 
 els.checkUpdate.onclick();assert.equal(posted.at(-1).type,'checkUpdate');
 console.log('PASS in-app update button');
+
+recv({data:{type:'result',data:{status:'판단 유보',summary:'테스트',sources:[],warnings:[],rewrite:'',proofread:'급여를 확인',proofreadChanges:[{start:2,length:1}],recommendedDraft:'1. 관련 근거\n\n2. 문장 <수정>',recommendedChanges:[{start:"1. 관련 근거\n\n2. 문장 <".length,length:2}]}}});
+assert.equal(els.proofread.textContent,'급여를 확인');
+assert.equal(els.proofread.children.find(x=>x.className==='spelling-changed').textContent,'를');
+assert.equal(els.recommendedDraft.textContent,'1. 관련 근거\n\n2. 문장 <수정>');
+assert.equal(els.recommendedDraft.children.find(x=>x.className==='spelling-changed').textContent,'수정');
+els.copyProofread.onclick();assert.equal(posted.at(-1).text,'급여를 확인');
+console.log('PASS correction display and copy');

@@ -1,4 +1,4 @@
-# LawCheck AI v0.5.4 설치 및 배포
+# LawCheck AI v0.5.5 설치 및 배포
 ## 새 PC (Windows 10/11 x64)
 1. https://github.com/younsoop/LawCheckAI/releases 에서 최신 검증된 버전의 LawCheckAI_Setup.exe를 다운로드합니다. 공개 저장소에서는 로그인 없이 다운로드할 수 있습니다. v0.5.3은 프리릴리스(시험 배포)입니다.
 2. 설치 실행 전 이전 LawCheck AI를 트레이에서 종료합니다. 설치 경로 기본값은 %LOCALAPPDATA%\Programs\LawCheckAI입니다. 사용자 계정별 설치이며 공유 설정/인증값을 복사하지 않습니다.

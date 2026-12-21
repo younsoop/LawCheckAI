@@ -25,7 +25,25 @@ public static class ReviewBox {
             yield return (f.DraftIsOriginal?"검토용 공문 초안 (원문 유지)":"추천 공문 문안 (표현 정리)",f.DraftNotice+(f.RecommendedDraft!=""?"\n"+f.RecommendedDraft:""));
         yield return ("","※ 업무 참고용 검토 결과. 실제 법령·지침 및 적용 조건을 확인하세요.");
     }
-    static string Normalize(string s)=>s.Replace("\r\n","\n").Replace('\r','\n').Replace("\t","  ").Trim();
+    static string NormalizeRaw(string s)=>s.Replace("\r\n","\n").Replace('\r','\n').Replace("\t","  ");
+    static string Normalize(string s)=>NormalizeRaw(s).Trim();
+    static CorrectionRange[] SectionChanges(Finding f,string heading,string text){
+        CorrectionRange[] ForSuffix(string body,CorrectionRange[]? changes)=>
+            body!=""&&text.EndsWith(body,StringComparison.Ordinal)?CorrectionDiff.Shift(changes,text.Length-body.Length):[];
+        if(heading=="맞춤법·문장 교정 (검토용)"&&text==f.ProofreadStatus+"\n"+f.Proofread)return ForSuffix(f.Proofread,f.ProofreadChanges);
+        if((heading is "검토용 수정 문안" or "검토용 공문 초안 (원문 유지)") && text==f.Rewrite)return f.RewriteChanges??[];
+        if(heading is "추천 공문 문안 (표현 정리)" or "검토용 공문 초안 (원문 유지)")return ForSuffix(f.RecommendedDraft,f.RecommendedChanges);
+        return [];
+    }
+    static IEnumerable<(string Text,bool Changed)> RichSegments(string text,CorrectionRange[]? ranges){
+        int leading=text.Length-text.TrimStart().Length;
+        string trimmed=text.Trim();
+        var adjusted=(ranges??[]).Select(r=>{
+            int start=Math.Max(0,r.Start-leading),end=Math.Min(trimmed.Length,r.Start+r.Length-leading);
+            return new CorrectionRange(start,end-start);
+        }).Where(r=>r.Length>0).ToArray();
+        return CorrectionDiff.Segments(trimmed,adjusted);
+    }
     public static bool CanCopy(Finding f){
         if(string.IsNullOrWhiteSpace(f.Summary)&&string.IsNullOrWhiteSpace(f.Rewrite)&&f.Sources.Count==0&&f.Guidelines is not {Count:>0})return false;
         var content=string.Join("\n",Sections(f).Select(s=>s.Heading+"\n"+s.Text));
@@ -93,9 +111,10 @@ public static class ReviewBox {
     }
     public static string SafeFormat(string? value)=>value is "rtf-mono" or "rtf-color" or "rtf-basic" or "text"?value:"rtf-mono";
     // RTF uses signed UTF-16 code units, with one fallback character for Unicode.
-    static string RtfEscape(string value){
+    static string RtfEscape(string value)=>RtfEscapeRaw(value.Trim());
+    static string RtfEscapeRaw(string value){
         var b=new StringBuilder();
-        foreach(char c in Normalize(value)){
+        foreach(char c in NormalizeRaw(value)){
             if(c=='\n')b.Append(@"\line ");
             else if(c is '\\' or '{' or '}')b.Append('\\').Append(c);
             else if(c>=32&&c<=126)b.Append(c);
@@ -103,8 +122,11 @@ public static class ReviewBox {
         }
         return b.ToString();
     }
+    static string RtfRich(string value,CorrectionRange[]? ranges,int red)=>string.Concat(RichSegments(value,ranges).Select(s=>s.Changed?@"{\cf"+red+@"\ul "+RtfEscapeRaw(s.Text)+"}":RtfEscapeRaw(s.Text)));
     static string BasicRtfTable(Finding f,bool leadingNewline){
-        var b=new StringBuilder(@"{\rtf1\ansi\ansicpg1252\uc1\deff0{\fonttbl{\f0\fnil\fcharset129 Malgun Gothic;}}\f0\fs20 ");
+        var b=new StringBuilder(@"{\rtf1\ansi\ansicpg1252\uc1\deff0{\fonttbl{\f0\fnil\fcharset129 Malgun Gothic;}}");
+        if(Sections(f).Any(s=>SectionChanges(f,s.Heading,s.Text).Length>0))b.Append(@"{\colortbl;\red185\green28\blue28;}");
+        b.Append(@"\f0\fs20 ");
         if(leadingNewline)b.Append(@"\pard\par ");
         // Explicit four cell borders, not merely HTML/CSS style; one native table cell.
         b.Append(@"\trowd\trgaph108\trleft0\clvertalt\clbrdrt\brdrs\brdrw15\clbrdrl\brdrs\brdrw15\clbrdrb\brdrs\brdrw15\clbrdrr\brdrs\brdrw15\cellx8400\pard\intbl\f0\fs20 ");
@@ -113,7 +135,7 @@ public static class ReviewBox {
             if(!first)b.Append(@"\line\line ");
             first=false;
             if(heading!="")b.Append(@"\b ").Append(RtfEscape(heading)).Append(@"\b0\line ");
-            b.Append(RtfEscape(text));
+            b.Append(RtfRich(text,SectionChanges(f,heading,text),1));
         }
         return b.Append(@"\cell\row\pard }").ToString();
     }
@@ -132,7 +154,7 @@ public static class ReviewBox {
         int body=(int)Math.Round(style.BodyPoints*2);
         string face=RtfEscape(style.Face);
         var b=new StringBuilder(@"{\rtf1\ansi\ansicpg1252\uc1\deff0{\fonttbl{\f0\fnil\fcharset129 ").Append(face).Append(@";}}{\colortbl;");
-        foreach(int color in colors)b.Append(FormattableString.Invariant($"\\red{(color>>16)&255}\\green{(color>>8)&255}\\blue{color&255};"));
+        foreach(int color in colors.Append(!mono&&dark?0xff7777:0xb91c1c))b.Append(FormattableString.Invariant($"\\red{(color>>16)&255}\\green{(color>>8)&255}\\blue{color&255};"));
         b.Append(@"}\f0\fs").Append(body).Append(' ');
         if(leadingNewline)b.Append(@"\pard\par ");
         // 170 twips ≈ 3 mm. Keep short/medium boxes together when the
@@ -146,7 +168,7 @@ public static class ReviewBox {
          .Append(style.HasWidth?@"\clftsWidth3\clwWidth"+style.Width:@"\clftsWidth2\clwWidth5000")
          .Append(@"\cellx").Append(style.Width);
         bool first=true;
-        void Paragraph(string value,int fs,int cf,int background=0,bool bold=false,int before=0,int after=100,bool divider=false,bool indent=false,bool keepNext=false){
+        void Paragraph(string value,int fs,int cf,int background=0,bool bold=false,int before=0,int after=100,bool divider=false,bool indent=false,bool keepNext=false,CorrectionRange[]? changes=null){
             if(!first)b.Append(@"\par ");
             first=false;
             b.Append(@"\pard\intbl\plain\f0\fs").Append(fs)
@@ -157,7 +179,7 @@ public static class ReviewBox {
             if(divider)b.Append(@"\brdrt\brdrs\brdrw8\brdrcf5\brsp70");
             if(background!=0)b.Append(@"\shading10000\cfpat").Append(background).Append(@"\cbpat").Append(background);
             if(bold)b.Append(@"\b");
-            b.Append(' ').Append(RtfEscape(value));
+            b.Append(' ').Append(RtfRich(value,changes,16));
         }
         Paragraph("법령·지침 검토사항",body+5,1,3,true,60,80,keepNext:true);
         int sc=9,sbg=10;
@@ -172,11 +194,15 @@ public static class ReviewBox {
             int sectionFg=sectionBg==7?8:sectionBg==10?9:2;
             // Ensure custom source foreground remains legible on colored panels.
             if(sectionBg!=0&&EditorStyle.Contrast(colors[sectionFg-1],colors[sectionBg-1])<4.5) sectionFg=1;
-            Paragraph(text,body,sectionFg,sectionBg,false,20,85,false,sectionBg!=0);
+            Paragraph(text,body,sectionFg,sectionBg,false,20,85,false,sectionBg!=0,changes:SectionChanges(f,heading,text));
         }
         return b.Append(@"\cell\row\pard }").ToString();
     }
     static string Encode(string value)=>WebUtility.HtmlEncode(Normalize(value)).Replace("\n","<br>");
+    static string EncodeRich(string value,CorrectionRange[] changes,string red)=>string.Concat(RichSegments(value,changes).Select(s=>{
+        string encoded=WebUtility.HtmlEncode(NormalizeRaw(s.Text)).Replace("\n","<br>");
+        return s.Changed?"<span style='color:"+red+";text-decoration:underline'>"+encoded+"</span>":encoded;
+    }));
     public static ReviewBoxData Create(Finding f,bool leadingNewline,EditorStyle? style=null,bool basic=false,bool mono=true,bool keepTogether=true){
         if(!CanCopy(f))throw new InvalidOperationException("검토사항이 비어 있거나 민감정보·길이 제한으로 박스를 복사할 수 없습니다.");
         const int width=46;
@@ -203,7 +229,7 @@ public static class ReviewBox {
             bool rewrite=heading is "검토용 수정 문안" or "추천 공문 문안 (표현 정리)" or "검토용 공문 초안 (원문 유지)";
             string cellBg=basic?"#ffffff":rewrite?(mono?"#fafafa":"#edf6f0"):bodyBackground;
             string cellFg=rewrite?(mono?"#222222":"#244c35"):$"#{bodyColor:x6}";
-            fragment.Append("<tr><td x:str style='white-space:normal;vertical-align:top;border:1pt solid ").Append(border).Append(";background-color:").Append(cellBg).Append(";color:").Append(cellFg).Append(";mso-wrap-style:wrap;mso-number-format:\\@;'>").Append(Encode(text)).Append("</td></tr>");
+            fragment.Append("<tr><td x:str style='white-space:normal;vertical-align:top;border:1pt solid ").Append(border).Append(";background-color:").Append(cellBg).Append(";color:").Append(cellFg).Append(";mso-wrap-style:wrap;mso-number-format:\\@;'>").Append(EncodeRich(text,SectionChanges(f,heading,text),!basic&&!mono&&!rewrite&&EditorStyle.Contrast(0xffffff,st.Background??0xffffff)>EditorStyle.Contrast(0,st.Background??0xffffff)?"#ff7777":"#b91c1c")).Append("</td></tr>");
         }
         plain.Append('└').Append('─',width+2).Append("┘");
         fragment.Append("</table>");
