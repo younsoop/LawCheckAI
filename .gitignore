@@ -405,3 +405,6 @@ bin/
 obj/
 dist/
 .env
+
+# Versioned release assets (GitHub Releases / local output only)
+/release-output/
