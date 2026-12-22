@@ -300,7 +300,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             result=result with{Proofread=accepted,ProofreadNotes=local.Notes,ProofreadStatus=localState+(aiState!=""?" · "+aiState:"")+(result.BlockLegalDraft?" · 법적 인용 검증과 별도":"")};
         }
         if(prose&&consent&&intent.Concepts.Length>0&&ReviewHints.FocusTopics(body).Length==0)result=result with{Summary=intent.Description+"\n\n"+result.Summary};
-        if(prose&&ReviewHints.IsBenefitChange(body)){
+        if(prose&&(ReviewHints.IsBenefitChange(body)||ReviewHints.IsDataInquiry(body))){
             var context=ReviewHints.ContextSummary(body);
             result=result with{Summary=context+"\n\n"+result.Summary};
         }
@@ -494,7 +494,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             "한국 행정문서 검토. 문서 목적(통보·협조·결정 등)을 먼저 구분한다. 해당 업무의 핵심 질문과 직접 관련된 규율만 설명하며 같은 법령의 다른 업무 주제는 제외한다. 날짜는 적용시점이며 법령 원문에 같은 날짜가 없다는 이유로 규정 부재 판단 금지. 가능 변동 원인은 사실로 단정하지 않는다. 제공된 공식 원문만 근거로 판단한다. 직접 적용되는 sourceIds만 선택하며 단순 관련/조건부는 summary에 설명한다. 사실관계 부족·예외·효력·관할 불확실하면 판단 유보/보완 권고. 확인되지 않은 조문은 절대 인용하지 않는다. summary에 1. 검토 의견 2. 부족한 사실 및 확인 사항 3. 수정 방향을 한국어로 간결하고 구체적으로 설명한다. 원문에 없는 법령 번호를 쓰지 말고 출처 ID로 설명한다. JSON {status,summary,sourceIds:[\"S1\"]}. status는 적합/보완 권고/부적합/판단 유보 중 하나.";
         if(originalEvidence.Count>0)reviewPrompt+=" originalCitationIds는 사용자가 문서에 직접 인용한 조항이다. 각각의 실제 원문과 문서가 주장하는 행정행위의 대상·요건·권한·효과를 독립 비교한다. 동일 법률 또는 키워드 일치는 충분하지 않다. 각 ID의 적용 적합성을 citationChecks:[{id,verdict,reason,quote}]으로 모두 반환한다. verdict는 직접 관련/간접 관련/부적합/판단 유보 중 하나이며, reason은 조문이 정한 내용과 문서의 주장 간 일치·불일치를 구체적으로 설명한다. quote는 해당 ID 원문에서 연속된 핵심 표현을 그대로 발췌한다(5자 이상 200자 이하, 생략 부호나 바꿔쓰기 금지). 간접 관련, 부적합, 판단 유보 조항이 하나라도 있으면 적합으로 평가하지 않는다. sourceIds에는 직접 적용 가능한 근거만 넣는다.";
         if(includeProofread)reviewPrompt+=" "+ProofreadInstruction+" JSON 응답에 proofread 필드를 추가한다.";
-        object Payload(List<Evidence> sources)=>new {document=doc,purpose=dynamicFocus?intent?.Purpose:null,concepts=dynamicFocus?intent?.Concepts:null,mode=c.Mode,scope=c.Scope,jurisdiction=settings.Jurisdiction,sources=sources.Select(x=>new{x.Id,x.Label,x.Text,x.Effective}),originalCitationIds=originalEvidence.Select(e=>e.Id),warnings};
+        object Payload(List<Evidence> sources)=>new {document=doc,purpose=ReviewHints.IsDataInquiry(doc)?ReviewHints.Purpose(doc):dynamicFocus?intent?.Purpose:null,concepts=dynamicFocus?intent?.Concepts:null,mode=c.Mode,scope=c.Scope,jurisdiction=settings.Jurisdiction,sources=sources.Select(x=>new{x.Id,x.Label,x.Text,x.Effective}),originalCitationIds=originalEvidence.Select(e=>e.Id),warnings};
         var reviewedEvidence=evidence;
         bool partialReview=false;
         if(mode=="local"&&!nonlegal&&!AiClient.FitsLocalInput(reviewPrompt,Payload(evidence))){
