@@ -100,7 +100,7 @@ public sealed class AiClient {
         else if(string.IsNullOrWhiteSpace(key))throw new InvalidOperationException("OpenAI API 키를 설정하거나 무료 모드를 선택하세요.");
         using var req=new HttpRequestMessage(HttpMethod.Post,ollama?LocalBase+"/api/chat":"https://api.openai.com/v1/chat/completions");
         if(ollama)
-            req.Content=JsonContent.Create(new {model=localModel,messages,stream=false,format="json",keep_alive="15m",options=new {temperature=0.1,num_ctx=8192,num_predict=prompt.Contains("후보를 제안",StringComparison.Ordinal)?384:900}});
+            req.Content=JsonContent.Create(new {model=localModel,messages,stream=false,format="json",keep_alive="15m",options=new {temperature=0.1,num_ctx=8192,num_predict=prompt==DocumentIntentAnalyzer.Prompt?256:prompt.Contains("후보를 제안",StringComparison.Ordinal)?384:900}});
         else {
             req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
             req.Content=JsonContent.Create(new {model,messages,response_format=new {type="json_object"}});

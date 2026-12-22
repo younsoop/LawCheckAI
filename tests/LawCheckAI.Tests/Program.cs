@@ -595,6 +595,39 @@ try{
 var correctionReplacement=Reviewer.WithRecommendedDraft(new Finding("판단 유보","인용 근거 확인 필요","",synthetic,[],BlockLegalDraft:true),correctionQuery,true);
 Assert(correctionReplacement.BlockLegalDraft&&correctionReplacement.RecommendedDraft.Contains("제22조제4항")&&correctionReplacement.RecommendedDraft.Contains("제23조제2항")&&!correctionReplacement.RecommendedDraft.Contains("제19조")&&correctionReplacement.RecommendedDraft.Contains("수용 여부"),"verified conditional correction citation replacement");
 Assert(Reviewer.WithRecommendedDraft(new Finding("판단 유보","인용 근거 확인 필요","",[synthetic[0]],[],BlockLegalDraft:true),correctionQuery,true).RecommendedDraft=="","missing correction pair must not produce replacement");
+// Unknown administrative topics: no local model required for deterministic tests.
+const string committeeText="국민기초생활보장법 제20조, 같은 법 시행령 제29조제2항 규정에 따라 2026년 12월 중 지방생활보장위원회 심의를 요청하고자 합니다.";
+var committeeCites=Commands.ExtractCitations(committeeText);
+Assert(committeeCites.Count==2&&committeeCites.Any(c=>Commands.Normalize(c.Name)=="국민기초생활보장법시행령"&&c.Article=="29조"&&c.Paragraph=="2")&&!Commands.HasUnresolvedCitation(committeeText),"relative regulation citation resolved");
+Assert(Commands.HasUnresolvedCitation("같은 법 시행령 제29조제2항")&&Commands.HasUnresolvedCitation("국민기초생활보장법 제20조. 같은 법 시행령 제29조제2항"),"ambiguous relative citation stays unresolved");
+var committeeIntent=DocumentIntentAnalyzer.FromResponse(committeeText,System.Text.Json.JsonSerializer.SerializeToElement(new{purpose="심의·의결 요청",concepts=new[]{"지방생활보장위원회","교정시설","국민기초생활보장"}}));
+Assert(committeeIntent.Purpose=="심의·의결 요청"&&committeeIntent.Concepts.SequenceEqual(new[]{"지방생활보장위원회"}),"AI intent accepts only specific source concept");
+var committeePlan=LawDiscovery.Plan(committeeText,intent:committeeIntent);
+Assert(committeePlan.Focus is {Length:1}&&committeePlan.Focus[0].Contains("생활보장위원회")&&!committeePlan.Terms.Any(t=>t.Contains("위원회")),"new concept is local retrieval gate not API query");
+var committeeSource=new Evidence("C1",new Citation(ReviewHints.Basic,"20조").Label,"가상 테스트: 생활보장위원회 심의 및 의결", "20200101","");
+Assert(LawDiscovery.Rank([unrelatedCorrection,committeeSource],committeePlan).Select(e=>e.Id).SequenceEqual(new[]{"C1"}),"new topic law ranking excludes unrelated program grounds");
+int intentCalls=0;
+Task<System.Text.Json.JsonElement> IntentStub(string prompt,object data,CancellationToken ct){
+    intentCalls++;
+    return Task.FromResult(System.Text.Json.JsonSerializer.SerializeToElement(new{purpose="심의·의결 요청",concepts=new[]{"지방생활보장위원회"}}));
+}
+var freeIntent=await DocumentIntentAnalyzer.Analyze(committeeText,true,"local",IntentStub,CancellationToken.None);
+Assert(intentCalls==1&&freeIntent.Concepts.Contains("지방생활보장위원회"),"unknown topic one local extraction call");
+foreach(var mode in new[]{"law","manual","openai"})await DocumentIntentAnalyzer.Analyze(committeeText,true,mode,IntentStub,CancellationToken.None);
+await DocumentIntentAnalyzer.Analyze(committeeText,false,"local",IntentStub,CancellationToken.None);
+Assert(intentCalls==1,"no additional paid or unconsented extraction");
+var fallbackIntent=await DocumentIntentAnalyzer.Analyze(committeeText,true,"local",(p,d,t)=>Task.FromException<System.Text.Json.JsonElement>(new InvalidOperationException("test")),CancellationToken.None);
+Assert(fallbackIntent.Concepts.Contains("지방생활보장위원회")&&fallbackIntent.Method.Contains("미완료"),"local model failure retains compound rule");
+var partialIntent=await DocumentIntentAnalyzer.Analyze(committeeText+new string('가',9000),true,"local",IntentStub,CancellationToken.None);
+Assert(partialIntent.Method.Contains("문서 일부")&&DocumentIntentAnalyzer.Focus(committeeText,partialIntent).Length==0,"bounded partial extraction cannot hard gate full document");
+var committeeGuideDir=Path.Combine(Path.GetTempPath(),"LawCheckAI-intent-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(committeeGuideDir);
+try{
+    File.WriteAllText(Path.Combine(committeeGuideDir,"국민기초생활보장 사업안내.txt"),"국민기초생활보장 해외 체류 기간과 부양능력 자활사업 공통서식 가상 지침.");
+    File.WriteAllText(Path.Combine(committeeGuideDir,"국민기초생활보장 위원회.txt"),"지방생활보장위원회 심의 안건과 회의 운영에 관한 가상 지침.");
+    var committeeGuides=await new GuidelineIndex().SearchAsync(committeeGuideDir,committeeText,CancellationToken.None,committeeIntent);
+    Assert(committeeGuides.Sources.Length==1&&committeeGuides.Sources[0].File.EndsWith("위원회.txt"),"new topic guideline gate");
+}finally{Directory.Delete(committeeGuideDir,true);}
 await UpdateTests.Run();
 CorrectionDiffTests.Run();
 Console.WriteLine("All tests passed.");

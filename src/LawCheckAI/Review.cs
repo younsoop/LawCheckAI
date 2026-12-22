@@ -230,8 +230,9 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             if(!grounds)legacy=prefix+"공문수정";
         }
         bool prose=!direct&&!bare&&!string.IsNullOrWhiteSpace(body);
+        var intent=await DocumentIntentAnalyzer.Analyze(direct?c.Query:body,consent,Settings.SafeMode(settings.AiMode),ai.Ask,ct,report);
         Finding result;
-        try{result=await Run(legacy,body,consent,ct,report,prose&&settings.ProofreadAi&&body.Trim().Length<=420&&!body.Contains('\n')&&!body.Contains('\r')&&!(settings.AiMode=="local"&&!string.IsNullOrWhiteSpace(settings.WritingReferenceFolder)));}
+        try{result=await Run(legacy,body,consent,ct,report,prose&&settings.ProofreadAi&&body.Trim().Length<=420&&!body.Contains('\n')&&!body.Contains('\r')&&!(settings.AiMode=="local"&&!string.IsNullOrWhiteSpace(settings.WritingReferenceFolder)),intent);}
         catch(InvalidOperationException ex) when(prose&&consent){
             result=new("법령 검토 실패","법령 검토를 완료하지 못했습니다. 공문 표현은 법적 판단과 별도로 검토합니다.","",[],["법령 검토: "+ex.Message],BlockLegalDraft:Commands.ExtractCitations(body).Count>0||Commands.HasUnresolvedCitation(body));
         }
@@ -298,6 +299,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
                 result=result with{Rewrite=result.Rewrite[..^previousProofread.Length]+(accepted!=""?accepted:body.Trim())};
             result=result with{Proofread=accepted,ProofreadNotes=local.Notes,ProofreadStatus=localState+(aiState!=""?" · "+aiState:"")+(result.BlockLegalDraft?" · 법적 인용 검증과 별도":"")};
         }
+        if(prose&&consent&&intent.Concepts.Length>0&&ReviewHints.FocusTopics(body).Length==0)result=result with{Summary=intent.Description+"\n\n"+result.Summary};
         if(prose&&ReviewHints.IsBenefitChange(body)){
             var context=ReviewHints.ContextSummary(body);
             result=result with{Summary=context+"\n\n"+result.Summary};
@@ -305,7 +307,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         // Preserve local guideline workflow without another command. Never transmit guideline text to cloud AI.
         if(consent&&!string.IsNullOrWhiteSpace(settings.GuidelineFolder)&&(prose||direct||bare)){
             try{
-                var guide=await new GuidelineReviewer(settings,key).Run(direct?c.Query:body,consent,ct,report);
+                var guide=await new GuidelineReviewer(settings,key).Run(direct?c.Query:body,consent,ct,report,intent);
                 result=result with{Summary=result.Summary+"\n\n[지침 검토 · "+guide.Status+"]\n"+guide.Summary,
                     Guidelines=guide.Guidelines,Warnings=result.Warnings.Concat(guide.Warnings).Distinct().ToList(),
                     CheckPoints=result.CheckPoints+"\n"+guide.CheckPoints};
@@ -317,7 +319,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         if(prose&&(!grounds||result.BlockLegalDraft))result=WithRecommendedDraft(result,body,consent);
         return result;
     }
-    public async Task<Finding> Run(string command,string doc,bool consent,CancellationToken ct,Action<string>? report=null,bool includeProofread=false){
+    public async Task<Finding> Run(string command,string doc,bool consent,CancellationToken ct,Action<string>? report=null,bool includeProofread=false,DocumentIntent? intent=null){
         report?.Invoke("문서 및 명령어 확인");
         string mode=Settings.SafeMode(settings.AiMode);
         bool manual=mode=="manual", lawOnly=mode=="law";
@@ -326,11 +328,12 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         if(c.Mode is "지침검토" or "법령지침검토"){
             string query=string.IsNullOrWhiteSpace(doc)?c.Query:doc;
             if(!string.IsNullOrWhiteSpace(doc)&&!string.IsNullOrWhiteSpace(c.Query))query=c.Query+"\n"+doc;
-            var guide=await new GuidelineReviewer(settings,key).Run(query,consent,ct,report);
+            intent??=await DocumentIntentAnalyzer.Analyze(query,consent,mode,ai.Ask,ct,report);
+            var guide=await new GuidelineReviewer(settings,key).Run(query,consent,ct,report,intent);
             if(c.Mode=="지침검토")return guide;
             // Keep independent results distinct: a guideline never proves current law or replaces legal verification.
             Finding law;
-            try{law=await Run(c.Scope=="document"?"쳇전문_전체검증":"쳇_문단검증",query,consent,ct,report);}
+            try{law=await Run(c.Scope=="document"?"쳇전문_전체검증":"쳇_문단검증",query,consent,ct,report,intent:intent);}
             catch(OperationCanceledException){throw;}
             catch(InvalidOperationException ex){law=new Finding("법령 검토 실패",ex.Message,"",[],[]);}
             return new("법령·지침 종합 검토","[법령 검토 · "+law.Status+"]\n"+law.Summary+"\n\n[지침 검토 · "+guide.Status+"]\n"+guide.Summary,"",law.Sources,law.Warnings.Concat(guide.Warnings).Distinct().ToList(),
@@ -366,11 +369,16 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         bool lookupOnly=(c.Mode is "조문조회" or "법령검색")||(doc.Trim().Length==0&&explicitLaw)||(!explicitLaw&&bareKeywords);
         bool allowExplicit=!explicitLaw&&consent&&c.Mode=="법령검색"&&c.Query!="";
         if(c.Mode=="법령검색"&&!explicitLaw&&c.Query!=""&&!consent)throw new InvalidOperationException("공개 검색어의 법제처 전송에 동의한 후 실행하세요.");
-        var plan=nonlegal||explicitLaw?new LawSearchPlan([],[]):LawDiscovery.Plan(doc,c.Query,allowExplicit);
+        if(!nonlegal&&!explicitLaw&&!lookupOnly&&doc.Trim()!="")
+            intent??=await DocumentIntentAnalyzer.Analyze(doc,consent,mode,ai.Ask,ct,report);
+        var plan=nonlegal||explicitLaw?new LawSearchPlan([],[]):LawDiscovery.Plan(doc,c.Query,allowExplicit,intent);
+        bool dynamicFocus=intent!=null&&ReviewHints.FocusTopics(doc).Length==0&&plan.Focus is {Length:>0};
+        bool proposeUnscoped=dynamicFocus&&mode=="local"&&consent&&refs.Count==0&&plan.PrimaryLaws is not {Length:>0};
+        var aiProposed=new HashSet<string>(StringComparer.Ordinal);
         if(lawOnly&&nonlegal)return new("AI 미사용","법제처 단독 모드는 법령 조회만 지원합니다. 문서 보조는 로컬 AI 또는 수동 연계 모드를 사용하세요.","",[],[]);
         if(!lookupOnly&&!nonlegal&&refs.Count==0&&plan.Terms.Length==0&&citationFailures.Count>0)
             return new("판단 유보",string.Join("\n",citationFailures),"",[],[],BlockLegalDraft:true);
-        if(!lookupOnly&&!nonlegal&&refs.Count==0&&plan.Terms.Length==0){
+        if(!lookupOnly&&!nonlegal&&refs.Count==0&&(plan.Terms.Length==0||proposeUnscoped)){
             if(lawOnly)return new("판단 유보","공개 법률 검색어를 특정하지 못했습니다. 쳇근거_ 공개 검색어 또는 법령명과 조항을 지정하세요.","",[],[]);
             if(doc.Trim()=="")throw new InvalidOperationException("검토할 문서를 입력하세요.");
             if(manual){
@@ -381,10 +389,10 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             if(doc.Trim()=="")throw new InvalidOperationException("검토할 문단 또는 문서를 입력하세요.");
             report?.Invoke("AI 법령 후보 검색 중");
             JsonElement proposals=default;
-            try{proposals=await ai.Ask("한국 행정문서의 법적 근거 검색을 위한 후보를 제안한다. 법률·시행령·시행규칙·관할 자치법규 중 직접 관련된 후보만 최대 8개. 실제 존재 여부는 이후 프로그램이 확인한다. JSON {citations:[\"법령명 제N조제N항\"]}. 불확실하면 빈 배열.",new{document=doc,jurisdiction=settings.Jurisdiction},ct);}
+            try{proposals=await ai.Ask("한국 행정문서의 법적 근거 검색을 위한 후보를 제안한다. 법률·시행령·시행규칙·관할 자치법규 중 직접 관련된 후보만 최대 8개. 실제 존재 여부는 이후 프로그램이 확인한다. JSON {citations:[\"법령명 제N조제N항\"]}. 불확실하면 빈 배열.",new{document=doc,jurisdiction=settings.Jurisdiction,purpose=intent?.Purpose,concepts=intent?.Concepts},ct);}
             catch(InvalidOperationException ex){warnings.Add("AI 후보 검색: "+ex.Message);}
             if(proposals.ValueKind==JsonValueKind.Object&&proposals.TryGetProperty("citations",out var arr)&&arr.ValueKind==JsonValueKind.Array)
-                foreach(var x in arr.EnumerateArray().Take(8))if(x.ValueKind==JsonValueKind.String&&Commands.Cite(x.GetString()??"") is Citation a&&a.Name.Length<=100&&Regex.IsMatch(a.Name,@"(?:법|법률|시행령|시행규칙|조례|규칙|고시)$"))refs.Add(a);
+                foreach(var x in arr.EnumerateArray().Take(8))if(x.ValueKind==JsonValueKind.String&&Commands.Cite(x.GetString()??"") is Citation a&&a.Name.Length<=100&&Regex.IsMatch(a.Name,@"(?:법|법률|시행령|시행규칙|조례|규칙|고시)$")){refs.Add(a);aiProposed.Add(Commands.Normalize(a.Name));}
         }
         refs=LawOrder.Citations(refs.OrderByDescending(r=>originalKeys.Contains(Commands.Normalize(r.Label))).DistinctBy(r=>Commands.Normalize(r.Label)).Take(10));
         var candidateInfo=string.Join("\n",refs.Select(x=>"• "+x.Label));
@@ -445,6 +453,8 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
                 evidence.AddRange(discovered.Sources);warnings.AddRange(discovered.Warnings);
             }
         }
+        if(dynamicFocus&&aiProposed.Count>0)
+            evidence.RemoveAll(e=>aiProposed.Contains(Commands.Normalize(Commands.Cite(e.Label)?.Name??""))&&!ReviewHints.TopicMatches(e.Text,plan.Focus??[],true));
         evidence=LawOrder.Evidence(evidence).Select((e,i)=>e with{Id="S"+(i+1)}).ToList();
         warnings=warnings.Distinct().ToList();
         // Exact lookup success is tracked independently from search results.
@@ -484,7 +494,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             "한국 행정문서 검토. 문서 목적(통보·협조·결정 등)을 먼저 구분한다. 해당 업무의 핵심 질문과 직접 관련된 규율만 설명하며 같은 법령의 다른 업무 주제는 제외한다. 날짜는 적용시점이며 법령 원문에 같은 날짜가 없다는 이유로 규정 부재 판단 금지. 가능 변동 원인은 사실로 단정하지 않는다. 제공된 공식 원문만 근거로 판단한다. 직접 적용되는 sourceIds만 선택하며 단순 관련/조건부는 summary에 설명한다. 사실관계 부족·예외·효력·관할 불확실하면 판단 유보/보완 권고. 확인되지 않은 조문은 절대 인용하지 않는다. summary에 1. 검토 의견 2. 부족한 사실 및 확인 사항 3. 수정 방향을 한국어로 간결하고 구체적으로 설명한다. 원문에 없는 법령 번호를 쓰지 말고 출처 ID로 설명한다. JSON {status,summary,sourceIds:[\"S1\"]}. status는 적합/보완 권고/부적합/판단 유보 중 하나.";
         if(originalEvidence.Count>0)reviewPrompt+=" originalCitationIds는 사용자가 문서에 직접 인용한 조항이다. 각각의 실제 원문과 문서가 주장하는 행정행위의 대상·요건·권한·효과를 독립 비교한다. 동일 법률 또는 키워드 일치는 충분하지 않다. 각 ID의 적용 적합성을 citationChecks:[{id,verdict,reason,quote}]으로 모두 반환한다. verdict는 직접 관련/간접 관련/부적합/판단 유보 중 하나이며, reason은 조문이 정한 내용과 문서의 주장 간 일치·불일치를 구체적으로 설명한다. quote는 해당 ID 원문에서 연속된 핵심 표현을 그대로 발췌한다(5자 이상 200자 이하, 생략 부호나 바꿔쓰기 금지). 간접 관련, 부적합, 판단 유보 조항이 하나라도 있으면 적합으로 평가하지 않는다. sourceIds에는 직접 적용 가능한 근거만 넣는다.";
         if(includeProofread)reviewPrompt+=" "+ProofreadInstruction+" JSON 응답에 proofread 필드를 추가한다.";
-        object Payload(List<Evidence> sources)=>new {document=doc,mode=c.Mode,scope=c.Scope,jurisdiction=settings.Jurisdiction,sources=sources.Select(x=>new{x.Id,x.Label,x.Text,x.Effective}),originalCitationIds=originalEvidence.Select(e=>e.Id),warnings};
+        object Payload(List<Evidence> sources)=>new {document=doc,purpose=dynamicFocus?intent?.Purpose:null,concepts=dynamicFocus?intent?.Concepts:null,mode=c.Mode,scope=c.Scope,jurisdiction=settings.Jurisdiction,sources=sources.Select(x=>new{x.Id,x.Label,x.Text,x.Effective}),originalCitationIds=originalEvidence.Select(e=>e.Id),warnings};
         var reviewedEvidence=evidence;
         bool partialReview=false;
         if(mode=="local"&&!nonlegal&&!AiClient.FitsLocalInput(reviewPrompt,Payload(evidence))){

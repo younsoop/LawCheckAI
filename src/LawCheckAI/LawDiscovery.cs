@@ -66,7 +66,7 @@ public static class LawDiscovery {
         plan.PrimaryLaws!.Any(n=>Commands.Normalize(n)==Commands.Normalize(Commands.Cite(e.Label)?.Name??""));
     static bool Generic(string term)=>term is "수급자" or "선정기준" or "지급액";
     static bool Matches(string normalized,string[] group)=>group.Any(t=>normalized.Contains(Commands.Normalize(t),StringComparison.Ordinal));
-    public static LawSearchPlan Plan(string document,string explicitKeywords="",bool allowExplicit=false){
+    public static LawSearchPlan Plan(string document,string explicitKeywords="",bool allowExplicit=false,DocumentIntent? intent=null){
         string norm=Commands.Normalize(document+" "+explicitKeywords);
         var groups=Vocabulary.Where(g=>g.Any(t=>norm.Contains(Commands.Normalize(t),StringComparison.Ordinal))).Select(g=>g.ToArray()).ToList();
         // Public synonyms for the construction/remediation use case.
@@ -97,6 +97,9 @@ public static class LawDiscovery {
             foreach(var topic in focus)
                 if(!groups.Any(g=>g.Any(t=>topic.Any(f=>Commands.Normalize(t)==Commands.Normalize(f)))))groups.Add(topic);
         }
+        // Extracted document phrases are only used locally; public API queries stay curated.
+        if(focus.Length==0&&!(Families(new LawSearchPlan([],[],primary)).Length>1&&ReviewHints.IsBenefitChange(document+" "+explicitKeywords)))
+            focus=DocumentIntentAnalyzer.Focus(document+" "+explicitKeywords,intent);
         return new(groups.Select(g=>g[0]).Distinct().Take(4).ToArray(),groups.ToArray(),primary,focus);
     }
     public static bool IsPublicKeywordQuery(string s){

@@ -81,13 +81,13 @@ public sealed class GuidelineProfile {
     public string[] ExplicitDomains {get;}
     public string[] Anchors {get;}
     public string[] Expanded {get;}
-    public GuidelineProfile(string query){
+    public GuidelineProfile(string query,DocumentIntent? intent=null){
         var q=Compact(query);
         FocusLivelihood=ReviewHints.IsLivelihoodAmountInquiry(query)&&!Rules.Where(r=>r.Name!="국민기초생활보장").Any(r=>r.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal)));
         var direct=Rules.Where(d=>d.Triggers.Any(t=>q.Contains(t,StringComparison.Ordinal))).ToArray();
         ExplicitDomains=direct.Select(d=>d.Name).ToArray();
         FocusMulti=ReviewHints.IsBenefitChange(query)&&ExplicitDomains.Length>=2;
-        FocusTopics=FocusMulti?[]:ReviewHints.FocusTopics(query);
+        FocusTopics=FocusMulti?[]:DocumentIntentAnalyzer.Focus(query,intent);
         bool explicitDomain=direct.Any(d=>d.Name!="국민기초생활보장"||d.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal)));
         foreach(var d in direct){
             // A named benefit outranks an implicit shared concept (e.g. medical + support obligations).
@@ -364,11 +364,11 @@ public sealed class GuidelineIndex {
     public Task<GuidelineIndexInfo?> StatusAsync(string folder,CancellationToken ct)=>Task.Run(()=>{
         lock(gate){var root=ValidateRoot(folder);return LoadSnapshot(root,ct)?ReusedInfo():null;}
     },ct);
-    public Task<GuidelineSearch> SearchAsync(string folder,string query,CancellationToken ct)=>Task.Run(()=>{
+    public Task<GuidelineSearch> SearchAsync(string folder,string query,CancellationToken ct,DocumentIntent? intent=null)=>Task.Run(()=>{
         lock(gate){
             var root=ValidateRoot(folder);
             var info=LoadSnapshot(root,ct)?ReusedInfo():Refresh(root,ct,false);
-            var profile=new GuidelineProfile(query);
+            var profile=new GuidelineProfile(query,intent);
             var terms=profile.Anchors.SelectMany(Tokens).Concat(Tokens(query)).Distinct().Take(160).ToArray();
             var expanded=profile.Expanded.Concat(profile.FocusTopics.SelectMany(g=>g)).SelectMany(Tokens).Distinct().Where(t=>!terms.Contains(t)).Take(100).ToArray();
             var hits=new Dictionary<int,(double Score,int Matches)>();

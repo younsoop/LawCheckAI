@@ -66,7 +66,24 @@ public static class Commands {
             }
         }
         Collect(QuotedLaw);Collect(PlainLaw);
+        // Resolve a relative citation only to the closest unambiguous preceding law
+        // in the same sentence. Never invent a law name.
+        var relative=new Regex(@"(?<![가-힣])(?:같은\s*법|동\s*법)\s*(?<kind>시행령|시행규칙)?\s*(?<a>"+ArticlePattern+@")");
+        foreach(Match m in relative.Matches(text)){
+            if(spans.Any(s=>m.Index<s.End&&m.Index+m.Length>s.Start))continue;
+            var previous=spans.Where(s=>s.End<=m.Index).OrderByDescending(s=>s.End).FirstOrDefault();
+            if(previous.Ref==null||!Regex.IsMatch(previous.Ref.Name,@"(?:법|법률)$"))continue;
+            var gap=text[previous.End..m.Index];
+            if(gap.Length>100||Regex.IsMatch(gap,@"[.!?;\r\n]"))continue;
+            var name=previous.Ref.Name+(m.Groups["kind"].Success?" "+m.Groups["kind"].Value:"");
+            var citation=Cite(name+" "+m.Groups["a"].Value);
+            if(citation!=null)spans.Add((citation,m.Index,m.Index+m.Length));
+        }
         return spans.OrderBy(s=>s.Start).ToList();
+    }
+    public static string WithoutCitations(string text){
+        foreach(var span in CitationSpans(text).OrderByDescending(s=>s.Start))text=text[..span.Start]+" "+text[span.End..];
+        return text;
     }
     public static List<Citation> ExtractCitations(string text)=>CitationSpans(text).Select(s=>s.Ref)
         .GroupBy(c=>Normalize(c.Label)).Select(g=>g.First()).ToList();
@@ -186,7 +203,7 @@ public sealed class LawApi(string oc) {
         if(exact.Count!=1)throw new InvalidOperationException("정확한 현행 법령을 하나로 확정하지 못했습니다: "+c.Name+" (후보: "+string.Join(" / ",list.Take(5).Select(x=>x.Name+" "+x.Agency))+")");
         return exact[0];
     }
-    public Task<XDocument> GetDocument(LawHit hit,CancellationToken ct)=>GetDocument(hit,ct,false);
+    public async Task<XDocument> GetDocument(LawHit hit,CancellationToken ct)=>GetDocument(hit,ct,false);
     async Task<XDocument> GetDocument(LawHit hit,CancellationToken ct,bool fresh) {
         if(string.IsNullOrWhiteSpace(oc))throw new InvalidOperationException("법제처 OC 인증값을 설정하세요.");
         ct.ThrowIfCancellationRequested();
