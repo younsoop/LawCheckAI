@@ -54,7 +54,7 @@ public static class DocumentIntentAnalyzer {
         // When a clear compound target exists, do not replace it with general AI wording.
         var merged=fallback.Concepts.Concat(concepts.Where(x=>!fallback.Concepts.Any(f=>x.Contains(f,StringComparison.Ordinal)||f.Contains(x,StringComparison.Ordinal)))).Distinct().Take(4).ToArray();
         var purpose=response.TryGetProperty("purpose",out var p)&&p.ValueKind==JsonValueKind.String?p.GetString()??"":"";
-        if(!AllowedPurposes.Contains(purpose))purpose=fallback.Purpose;
+        if(ReviewHints.IsDataInquiry(doc)||!AllowedPurposes.Contains(purpose))purpose=fallback.Purpose;
         return new(purpose,merged,"로컬 AI 문구 확인");
     }
     public static async Task<DocumentIntent> Analyze(string doc,bool consent,string mode,Func<string,object,CancellationToken,Task<JsonElement>> ask,CancellationToken ct,Action<string>? report=null){

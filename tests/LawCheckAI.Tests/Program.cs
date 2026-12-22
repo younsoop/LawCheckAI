@@ -587,7 +587,7 @@ try{
     File.WriteAllText(Path.Combine(correctionGuideDir,"국민기초생활보장 교정.txt"),"교정시설 수용 여부 확인 및 자료 협조 요청 가상 지침.");
     var relevantGuides=await new GuidelineIndex().SearchAsync(correctionGuideDir,correctionQuery,CancellationToken.None);
     Assert(relevantGuides.Sources.Length==1&&relevantGuides.Sources[0].File.EndsWith("교정.txt"),"exclude unrelated same-program guideline files");
-    var mixedGuide=new GuidelineEvidence("G1","가상.txt","1","교정시설 수용 여부 확인. 해외 체류 기간 초과.",1,1);
+    var mixedGuide=new GuidelineEvidence("G1","국민기초생활보장 교정.txt","1","교정시설 수용 여부 확인. 해외 체류 기간 초과.",1,1);
     var irrelevantOpinion=System.Text.Json.JsonSerializer.SerializeToElement(new{status="판단 유보",opinions=new[]{new{id="G1",quote="해외 체류 기간 초과",opinion="해외 체류 기간 초과를 확인하세요."},new{id="G1",quote="교정시설 수용 여부",opinion="해외 체류 기간 초과를 확인하세요."},new{id="G1",quote="교정시설 수용 여부",opinion="교정시설 수용 여부를 확인하세요."}}});
     var filteredOpinions=GuidelineReviewer.NormalizeGroundedResponse(irrelevantOpinion,[mixedGuide],correctionQuery);
     Assert(filteredOpinions.GetProperty("summary").GetString()=="교정시설 수용 여부를 확인하세요. [G1]","reject unrelated opinion even with valid source ID and quote");
@@ -628,6 +628,36 @@ try{
     var committeeGuides=await new GuidelineIndex().SearchAsync(committeeGuideDir,committeeText,CancellationToken.None,committeeIntent);
     Assert(committeeGuides.Sources.Length==1&&committeeGuides.Sources[0].File.EndsWith("위원회.txt"),"new topic guideline gate");
 }finally{Directory.Delete(committeeGuideDir,true);}
+// v0.5.12: restrict named-program sources BEFORE ranking, including unknown filenames.
+const string housingInquiry="「사회보장급여의 이용·제공 및 수급권자 발굴에 관한 법률」 제7조제4항에 의거, 주거급여 수급자 중 소득변동 및 급여의 적정성을 확인하고자 산재보험 지급 상세내역을 확인하고자 보험급여원부를 의뢰하오니, 2026.12.9.(수)까지 회신하여 주시기 바랍니다.";
+var housingProfile=new GuidelineProfile(housingInquiry);
+Assert(housingProfile.RestrictFiles&&housingProfile.ExplicitDomains.SequenceEqual(new[]{"주거급여"})&&housingProfile.AllowedDomains.ToHashSet().SetEquals(new[]{"주거급여","국민기초생활보장","사회보장급여 공통업무"}),"housing only permits three guideline families");
+Assert(ReviewHints.IsDataInquiry(housingInquiry)&&!ReviewHints.IsBenefitChange(housingInquiry)&&ReviewHints.Purpose(housingInquiry)=="자료 확인·업무 협조"&&ReviewHints.BenefitCheckPoints(housingInquiry)=="","request about income change is not an actual benefit change");
+Assert(ReviewHints.FocusTopics(housingInquiry).Single()[0]=="산재보험"&&ReviewHints.TopicMatches("산업재해보상보험 지급 자료",ReviewHints.FocusTopics(housingInquiry)),"insurance record topic and statutory alias");
+var housingGuideDir=Path.Combine(Path.GetTempPath(),"LawCheckAI-housing-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(housingGuideDir);
+try{
+    string[] relatedFiles=["★ 2026년 주거급여 사업안내.txt","★ 2026년 국민기초생활보장 사업안내.txt","★ 2026년 사회보장급여공통업무 안내.txt"];
+    string[] unrelatedFiles=["2026년 장애인연금 사업안내(최종).txt","2026년 한부모가족지원사업 안내.txt","2026년 긴급복지지원사업 안내.txt","2026년 기초연금 사업안내.txt","2026년 의료급여 사업안내.txt","자료분류미확인.txt"];
+    int housingFixtureNumber=0;
+    foreach(var file in relatedFiles.Concat(unrelatedFiles))
+        File.WriteAllText(Path.Combine(housingGuideDir,file),"가상 시험 "+(++housingFixtureNumber)+" 주거급여 수급자 소득 변동 확인에 필요한 산업재해보상보험 지급 내역 및 보험급여원부 자료 요청.");
+    const string irrelevantHousingFile="주거급여 해외 체류.txt";
+    File.WriteAllText(Path.Combine(housingGuideDir,irrelevantHousingFile),"주거급여 수급자 소득 변동 적정성 확인 및 해외 체류 기간. 가상 시험.");
+    var housingIndex=new GuidelineIndex();
+    var housingHits=await housingIndex.SearchAsync(housingGuideDir,housingInquiry,CancellationToken.None);
+    Assert(housingHits.CandidateCount==3&&housingHits.Sources.Select(g=>g.File).ToHashSet().SetEquals(relatedFiles),"even exact topic overlap in unrelated files cannot enter housing search");
+    var outsideSource=new GuidelineEvidence("G99",unrelatedFiles[0],"1","산재보험 지급 내역을 확인",1,1);
+    var officialSource=new GuidelineEvidence("G98",relatedFiles[0],"1","산재보험 지급 내역을 확인",1,1);
+    var housingOpinion=System.Text.Json.JsonSerializer.SerializeToElement(new{status="판단 유보",opinions=new[]{new{id="G99",quote="산재보험 지급 내역",opinion="산재보험 지급 내역을 확인하세요."},new{id="G98",quote="산재보험 지급 내역",opinion="산재보험 지급 내역을 확인하세요."}}});
+    var verifiedHousing=GuidelineReviewer.NormalizeGroundedResponse(housingOpinion,[outsideSource,officialSource],housingInquiry);
+    Assert(verifiedHousing.GetProperty("summary").GetString()=="산재보험 지급 내역을 확인하세요. [G98]","AI cannot cite a wrong-program source even with a valid quote");
+    foreach(var file in relatedFiles)File.Delete(Path.Combine(housingGuideDir,file));
+    var noHousing=await new GuidelineIndex().SearchAsync(housingGuideDir,housingInquiry,CancellationToken.None);
+    Assert(noHousing.Sources.Length==0&&noHousing.CandidateCount==0,"no fallback to unrelated sources if permitted relevant passages are absent");
+    var housingIncomeProfile=new GuidelineProfile("주거급여 수급자 소득인정액 확인");
+    Assert(housingIncomeProfile.AllowedDomains.ToHashSet().SetEquals(housingProfile.AllowedDomains),"shared income concepts cannot expand explicit housing scope");
+}finally{Directory.Delete(housingGuideDir,true);}
 await UpdateTests.Run();
 CorrectionDiffTests.Run();
 Console.WriteLine("All tests passed.");

@@ -24,13 +24,14 @@ public sealed class GuidelineReviewer(Settings settings,string key,GuidelineInde
         return "";
     }
     public static JsonElement NormalizeGroundedResponse(JsonElement response,IEnumerable<GuidelineEvidence> selected,string doc="",DocumentIntent? intent=null){
-        var focus=new GuidelineProfile(doc,intent).FocusTopics;
+        var profile=new GuidelineProfile(doc,intent);
+        var focus=profile.FocusTopics;
         if(response.ValueKind!=JsonValueKind.Object||!response.TryGetProperty("opinions",out var rows)||rows.ValueKind!=JsonValueKind.Array)return JsonSerializer.SerializeToElement(new{status="판단 유보",summary="",sourceIds=Array.Empty<string>()});
         var accepted=new List<(string Id,string Opinion)>();
         foreach(var row in rows.EnumerateArray()){
             var id=Str(row,"id");var quote=Commands.Normalize(Str(row,"quote"));var opinion=Str(row,"opinion").Trim();
             var source=selected.FirstOrDefault(s=>s.Id==id);
-            if(source==null||quote.Length<5||quote.Length>200||!Commands.Normalize(source.Text).Contains(quote,StringComparison.Ordinal)||
+            if(source==null||!profile.AllowsFile(source.File)||quote.Length<5||quote.Length>200||!Commands.Normalize(source.Text).Contains(quote,StringComparison.Ordinal)||
                 opinion.Length==0||opinion.Length>1200||Commands.Sensitive(opinion)||Regex.IsMatch(opinion,@"(?<![A-Za-z0-9])G\d+(?![A-Za-z0-9])"))continue;
             if(!ReviewHints.TopicMatches(source.Text,focus)||!ReviewHints.TopicMatches(quote,focus)||!ReviewHints.TopicMatches(opinion,focus))continue;
             accepted.Add((id,opinion));
@@ -43,6 +44,7 @@ public sealed class GuidelineReviewer(Settings settings,string key,GuidelineInde
     public static GuidelineEvidence[][] PlanBatches(string doc,IEnumerable<GuidelineEvidence> sources){
         var batches=new List<GuidelineEvidence[]>();
         var profile=new GuidelineProfile(doc);
+        sources=sources.Where(g=>profile.AllowsFile(g.File));
         if(profile.FocusMulti){
             foreach(var domain in profile.ExplicitDomains){
                 var chunk=new List<GuidelineEvidence>();
@@ -80,6 +82,7 @@ public sealed class GuidelineReviewer(Settings settings,string key,GuidelineInde
         if(intent.Concepts.Length>0&&ReviewHints.FocusTopics(doc).Length==0)info+="\n"+intent.Description;
         if(found.Domains is {Length:>0})info+="\n관련 업무: "+string.Join(" · ",found.Domains);
         var profile=new GuidelineProfile(doc,intent);
+        if(profile.RestrictFiles)info+="\n지침 검색 범위: "+string.Join(" · ",profile.AllowedDomains);
         if(profile.FocusTopics.Length>0)info+="\n핵심 검색 주제: "+string.Join(" · ",profile.FocusTopics.Select(g=>g[0]));
         if(profile.FocusMulti){
             foreach(var domain in profile.ExplicitDomains){

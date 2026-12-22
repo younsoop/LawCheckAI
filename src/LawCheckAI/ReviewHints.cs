@@ -22,13 +22,19 @@ public static class ReviewHints {
         ["소득인정액","소득평가액","재산의소득환산액"],
         ["가구원변동","가구구성","가구원수","가구원변경","보장가구"],
         ["장애정도","장애등급","장애인등록"],
-        ["임차급여","임차료","기준임대료"]
+        ["임차급여","임차료","기준임대료"],
+        ["산재보험","산업재해보상보험","산재급여","보험급여원부","산재보상","산업재해보상"]
     ];
     public static string[][] FocusTopics(string doc){
         var n=Commands.Normalize(doc);
         foreach(var c in Commands.ExtractCitations(doc))
             n=n.Replace(Commands.Normalize(c.Name),"",StringComparison.Ordinal);
-        return SpecificTopics.Where(group=>group.Any(t=>n.Contains(t,StringComparison.Ordinal))).ToArray();
+        var matched=SpecificTopics.Where(group=>group.Any(t=>n.Contains(t,StringComparison.Ordinal))).ToArray();
+        // In a data request, the specific record being requested is the topic.
+        // General income/household concepts must not admit unrelated evidence.
+        if(IsDataInquiry(doc)&&matched.Any(g=>g[0]=="산재보험"))
+            return matched.Where(g=>g[0] is not ("소득인정액" or "가구원변동")).ToArray();
+        return matched;
     }
     public static bool TopicMatches(string text,string[][] topics,bool legal=false){
         if(topics.Length==0)return true;
@@ -37,9 +43,15 @@ public static class ReviewHints {
             (legal&&g[0]=="교정시설"&&n.Contains("교정")&&HasAny(n,"자료","전산망","협조")));
     }
     public static string TopicSummary(string doc)=>string.Join(", ",FocusTopics(doc).Select(g=>g[0]));
+    public static bool IsDataInquiry(string doc){
+        var n=Commands.Normalize(Commands.WithoutCitations(doc));
+        if(HasAny(n,"결정하고자","결정합니다","처분합니다","환수하고자","지급하고자","정산하고자","중지하고자"))return false;
+        return HasAny(n,"확인의뢰","확인요청","조회요청","조회의뢰","자료제공요청","자료를요청","자료를의뢰","자료요청","자료제출요청","제출하여주시","원부를의뢰","원부를요청")||
+            (HasAny(n,"회신하여주시","회신바라","회신을요청","회신해주시")&&HasAny(n,"확인하고자","확인하기위하","확인여부","수용여부","지급내역","상세내역","자료","원부","조회"));
+    }
     public static bool IsBenefitChange(string doc){
         var n=Commands.Normalize(doc);
-        return HasAny(n,"급여","연금","양육비","수당")&&HasAny(n,"변동","변경","증액","감액","환수","반환","과오지급","소급","중지","정지");
+        return !IsDataInquiry(doc)&&HasAny(n,"급여","연금","양육비","수당")&&HasAny(n,"변동","변경","증액","감액","환수","반환","과오지급","소급","중지","정지");
     }
     public static bool IsChangeNotice(string doc){
         var n=Commands.Normalize(doc);
@@ -47,6 +59,7 @@ public static class ReviewHints {
     }
     public static string Purpose(string doc){
         var n=Commands.Normalize(doc);
+        if(IsDataInquiry(doc))return "자료 확인·업무 협조";
         if(IsChangeNotice(doc))return "기존 급여의 변동사항을 반영한 지급업무 통보·협조";
         if(IsBenefitChange(doc))return "급여 변경·지급 정산";
         if(HasAny(n,"자료요청","자료를","회신","협조요청"))return "자료 확인·업무 협조";
@@ -59,6 +72,7 @@ public static class ReviewHints {
         return "사업별 확인 사항 (가능한 변동 요인으로, 실제 발생 사실을 의미하지 않음): 소득·재산 및 소득인정액, 가구·가족 구성, 연령과 수급 자격, 장애 관련 요건, 지급 오류·소급 적용 여부. 해당 사업의 기준과 변동일·적용월·과소/과다 지급액, 환수 요건 및 통지 절차를 확인하세요. 붙임 내용 및 개별 대상자의 실제 변동 사유는 별도 확인이 필요합니다.";
     }
     public static string ContextSummary(string doc){
+        if(IsDataInquiry(doc))return "문서 목적: 자료 확인·업무 협조\n자료 요청의 대상, 목적, 요청 권한 및 필요한 범위를 확인합니다. 급여의 변경·정산 사실은 추정하지 않습니다.";
         if(!IsBenefitChange(doc))return "";
         var month=Regex.Match(doc,@"(?<y>20\d{2})\s*년\s*(?<m>1[0-2]|[1-9])\s*월");
         return "문서 목적: "+Purpose(doc)+(month.Success?" · 업무 시점 "+month.Groups["y"].Value+"년 "+month.Groups["m"].Value+"월 (법령 검색어가 아닌 적용시점 확인 대상)":"")+

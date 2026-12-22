@@ -60,7 +60,8 @@ public sealed class GuidelineProfile {
         new("장애인연금",["장애인연금"],["장애인연금","장애인연금수급","장애인급여"]),
         new("장애인복지",["장애인복지"],["장애인등록","장애정도","장애수당","장애아동수당","장애인급여","장애인복지","장애인활동지원","중증장애인"]),
         new("주거급여",["주거급여"],["주거급여","임차급여","수선유지급여","기준임대료"]),
-        new("한부모가족",["한부모가족","한부모"],["한부모가족","한부모","아동양육비","한부모양육비","청소년한부모"])
+        new("한부모가족",["한부모가족","한부모"],["한부모가족","한부모","아동양육비","한부모양육비","청소년한부모"]),
+        new("긴급복지",["긴급복지"],["긴급복지","긴급지원"])
     ];
     static readonly string[][] Aliases=[
         ["부양의무자","부양능력","부양비","부양거부","부양기피","부양곤란","부양의무","부양받을수없는"],
@@ -79,31 +80,47 @@ public sealed class GuidelineProfile {
     public bool FocusMulti {get;}
     public string[][] FocusTopics {get;}
     public string[] ExplicitDomains {get;}
+    public bool RestrictFiles {get;}
+    public string[] AllowedDomains {get;}
+    const string Common="사회보장급여 공통업무";
     public string[] Anchors {get;}
     public string[] Expanded {get;}
     public GuidelineProfile(string query,DocumentIntent? intent=null){
-        var q=Compact(query);
+        var q=Compact(Commands.WithoutCitations(query));
         FocusLivelihood=ReviewHints.IsLivelihoodAmountInquiry(query)&&!Rules.Where(r=>r.Name!="국민기초생활보장").Any(r=>r.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal)));
         var direct=Rules.Where(d=>d.Triggers.Any(t=>q.Contains(t,StringComparison.Ordinal))).ToArray();
-        ExplicitDomains=direct.Select(d=>d.Name).ToArray();
+        var named=direct.Where(d=>d.Name!="국민기초생활보장"||d.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal))).ToArray();
+        ExplicitDomains=named.Select(d=>d.Name).ToArray();
+        RestrictFiles=ExplicitDomains.Length>0;
         FocusMulti=ReviewHints.IsBenefitChange(query)&&ExplicitDomains.Length>=2;
         FocusTopics=FocusMulti?[]:DocumentIntentAnalyzer.Focus(query,intent);
-        bool explicitDomain=direct.Any(d=>d.Name!="국민기초생활보장"||d.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal)));
+        bool explicitDomain=RestrictFiles;
         foreach(var d in direct){
             // A named benefit outranks an implicit shared concept (e.g. medical + support obligations).
             int tier=d.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal))?3:explicitDomain&&d.Name=="국민기초생활보장"?1:2;
             priorities[d.Name]=tier;
         }
-        if(!FocusMulti&&Aliases[0].Any(t=>q.Contains(t,StringComparison.Ordinal))){
+        if(!RestrictFiles&&!FocusMulti&&Aliases[0].Any(t=>q.Contains(t,StringComparison.Ordinal))){
             priorities.TryAdd("국민기초생활보장",explicitDomain?1:2);
             priorities.TryAdd("의료급여",1);
         }
-        if(!FocusLivelihood&&!FocusMulti&&Aliases[3].Any(t=>q.Contains(t,StringComparison.Ordinal))){
+        if(!RestrictFiles&&!FocusLivelihood&&!FocusMulti&&Aliases[3].Any(t=>q.Contains(t,StringComparison.Ordinal))){
             priorities.TryAdd("국민기초생활보장",explicitDomain?1:2);
             priorities.TryAdd("기초연금",1);priorities.TryAdd("장애인연금",1);priorities.TryAdd("주거급여",1);
         }
         if(!FocusMulti&&q.Contains("중증장애인",StringComparison.Ordinal))priorities.TryAdd("장애인연금",1);
+        if(RestrictFiles){
+            // Only named programs, their applicable basic-livelihood umbrella and common guide.
+            // Shared terms (income, recipient, documents) never authorize another program.
+            if(!FocusMulti && ExplicitDomains.Any(d=>d is "주거급여" or "의료급여"))
+                priorities.TryAdd("국민기초생활보장",1);
+            foreach(var d in priorities.Keys.ToArray())
+                if(!ExplicitDomains.Contains(d)&&!(d=="국민기초생활보장"&&!FocusMulti&&ExplicitDomains.Any(x=>x is "주거급여" or "의료급여"))&&
+                    !(d=="장애인연금"&&ExplicitDomains.Contains("장애인복지")&&q.Contains("중증장애인",StringComparison.Ordinal)))
+                    priorities.Remove(d);
+        }
         Domains=priorities.OrderByDescending(p=>p.Value).Select(p=>p.Key).ToArray();
+        AllowedDomains=RestrictFiles?(FocusMulti?Domains:Domains.Append(Common).ToArray()):[];
         var matchingAliases=Aliases.Where(a=>a.Any(t=>q.Contains(t,StringComparison.Ordinal))).ToArray();
         Anchors=direct.SelectMany(d=>d.Triggers).Concat(matchingAliases.SelectMany(a=>a)).Where(t=>q.Contains(t,StringComparison.Ordinal)).Distinct().ToArray();
         Expanded=matchingAliases.SelectMany(a=>a).Where(t=>!q.Contains(t,StringComparison.Ordinal)).Distinct().Take(24).ToArray();
@@ -111,9 +128,13 @@ public sealed class GuidelineProfile {
     }
     public string FileDomain(string file){
         var title=Compact(Path.GetFileNameWithoutExtension(file));
+        if(title.Contains("사회보장급여공통업무",StringComparison.Ordinal)||title.Contains("사회보장급여공통",StringComparison.Ordinal))return Common;
         return Rules.FirstOrDefault(r=>r.Titles.Any(t=>title.Contains(t,StringComparison.Ordinal)))?.Name??"";
     }
+    public bool AllowsFile(string file)=>!RestrictFiles||AllowedDomains.Contains(FileDomain(file));
     public int Priority(string file){
+        if(!AllowsFile(file))return 0;
+        if(FileDomain(file)==Common)return RestrictFiles?1:0;
         var title=Compact(Path.GetFileNameWithoutExtension(file));
         return Rules.Where(r=>r.Titles.Any(t=>title.Contains(t,StringComparison.Ordinal))).Select(r=>priorities.GetValueOrDefault(r.Name)).DefaultIfEmpty(0).Max();
     }
@@ -372,11 +393,16 @@ public sealed class GuidelineIndex {
             var terms=profile.Anchors.SelectMany(Tokens).Concat(Tokens(query)).Distinct().Take(160).ToArray();
             var expanded=profile.Expanded.Concat(profile.FocusTopics.SelectMany(g=>g)).SelectMany(Tokens).Distinct().Where(t=>!terms.Contains(t)).Take(100).ToArray();
             var hits=new Dictionary<int,(double Score,int Matches)>();
+            var allowedByFile=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
+            bool Allowed(string file){
+                if(!allowedByFile.TryGetValue(file,out bool allowed))allowedByFile[file]=allowed=profile.AllowsFile(file);
+                return allowed;
+            }
             void Accumulate(string term,double factor,bool direct){
                 ct.ThrowIfCancellationRequested();
                 if(!postings.TryGetValue(term,out var list))return;
                 double weight=Math.Log(1+(chunks.Length-list.Count+0.5)/(list.Count+0.5))*(term.Length>=3?1.3:1)*factor;
-                foreach(int i in list){hits.TryGetValue(i,out var h);hits[i]=(h.Score+weight,h.Matches+(direct?1:0));}
+                foreach(int i in list){if(!Allowed(chunks[i].File))continue;hits.TryGetValue(i,out var h);hits[i]=(h.Score+weight,h.Matches+(direct?1:0));}
             }
             foreach(var term in terms)Accumulate(term,1,true);
             foreach(var term in expanded)Accumulate(term,0.28,false);
@@ -395,7 +421,7 @@ public sealed class GuidelineIndex {
                     !ReviewHints.HasAny(compact,"변동","변경","환수","반환","과오지급","과다지급","소급","증액","감액","정산")))continue;
                 if(profile.FocusTopics.Length==0&&profile.Anchors.Length==0&&h.Value.Matches<Math.Min(2,terms.Length))continue;
                 if(!priorityByFile.TryGetValue(c.File,out int priority))priorityByFile[c.File]=priority=profile.Priority(c.File);
-                if(profile.FocusTopics.Length>0&&profile.ExplicitDomains.Length>0&&priority==0&&profile.FileDomain(c.File)!="")continue;
+                
                 if(profile.FocusLivelihood&&(priority==0||!compact.Contains("생계급여",StringComparison.Ordinal)||
                     !(compact.Contains("소득인정액",StringComparison.Ordinal)||compact.Contains("선정기준",StringComparison.Ordinal)||compact.Contains("급여액",StringComparison.Ordinal))))continue;
                 double score=h.Value.Score+exact*8+alias*2;
