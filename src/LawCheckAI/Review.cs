@@ -160,6 +160,9 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             string replacementDraft=ReviewHints.ReplaceSurveyCitationDraft(wordingOnly!=""?wordingOnly:body,result.Sources,out var verified);
             if(replacementDraft!="")return result with{Rewrite="",RecommendedDraft=replacementDraft,RewriteChanges=[],RecommendedChanges=CorrectionDiff.Compare(body.Trim(),replacementDraft),
                 DraftBasisIds=verified.Select(e=>e.Id).ToList(),DraftNotice="검토용 대체 문안 · 원문에서 확인된 제8조제2항·제3항만 참고했습니다. 신규 결정/기존 급여 변경과 적용 요건은 별도 확인하세요."};
+            var correction=ReviewHints.ReplaceCorrectionCitationDraft(wordingOnly!=""?wordingOnly:body,result.Sources,out var correctionBasis);
+            if(correction!="")return result with{Rewrite="",RecommendedDraft=correction,RewriteChanges=[],RecommendedChanges=CorrectionDiff.Compare(body.Trim(),correction),
+                DraftBasisIds=correctionBasis.Select(e=>e.Id).ToList(),DraftNotice="검토용 대체 문안 · 공식 원문에서 확인된 확인조사 및 교정자료 협조 조항만 참고했습니다. 적용 권한·범위를 확인하세요."};
             return result with{Rewrite="",RecommendedDraft="",RewriteChanges=[],RecommendedChanges=[],DraftBasisIds=[],DraftNotice="인용 근거의 안전한 대체를 확인하지 못했습니다. 표현 교정과 법적 판단은 별개입니다."};
         }
         if(!string.IsNullOrWhiteSpace(result.ManualPrompt))
@@ -385,6 +388,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         }
         refs=LawOrder.Citations(refs.OrderByDescending(r=>originalKeys.Contains(Commands.Normalize(r.Label))).DistinctBy(r=>Commands.Normalize(r.Label)).Take(10));
         var candidateInfo=string.Join("\n",refs.Select(x=>"• "+x.Label));
+        if(plan.Focus is {Length:>0})candidateInfo+=(candidateInfo==""?"":"\n")+"• 핵심 검색 주제: "+string.Join(", ",plan.Focus.Select(g=>g[0]));
         if(!nonlegal&&refs.Count==0&&plan.Terms.Length==0)
             return new(warnings.Count>0?"후보 검색 실패":"후보 없음","관련 법령 후보를 특정하지 못했습니다. 명령어에 법령명·조항 또는 '쳇근거_ 공개 검색어'를 입력하세요. 미확인 조항은 근거로 사용하지 않습니다.","",[],warnings,Candidates:candidateInfo,CheckPoints:checkPoints);
         var evidence=new List<Evidence>();
@@ -432,7 +436,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
                 citationFailures.AddRange(x.Failed);diagnosticLabels.UnionWith(x.Diagnostics);
             }
         }
-        if(!(ReviewHints.LivelihoodBasis(doc,evidence).Count==2&&evidence.Any(ReviewHints.IsSurveyNoticeNotPayment))&&plan.Terms.Length>0&&(plan.PrimaryLaws is {Length:>0}||keywordSearch||refs.Count==0||evidence.Count==0)){
+        if(ReviewHints.ConditionalSources(doc,evidence).Count!=2&&!(ReviewHints.LivelihoodBasis(doc,evidence).Count==2&&evidence.Any(ReviewHints.IsSurveyNoticeNotPayment))&&plan.Terms.Length>0&&(plan.PrimaryLaws is {Length:>0}||keywordSearch||refs.Count==0||evidence.Count==0)){
             report?.Invoke(plan.PrimaryLaws is {Length:>0}?"명시된 업무 분야의 현행 법령 검색 중":"공식 법령 본문 검색 중");
             candidateInfo+=(candidateInfo==""?"":"\n")+(plan.PrimaryLaws is {Length:>0}?"• 우선 법령: "+string.Join(", ",plan.PrimaryLaws)+"\n":"")+"• 본문 검색어: "+string.Join(", ",plan.Terms);
             if(string.IsNullOrWhiteSpace(oc))warnings.Add("본문 검색: 법제처 OC 인증값을 설정하세요.");
@@ -457,7 +461,8 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         if(!lookupOnly&&citationFailures.Count>0){
             var notes="기존 인용 조항 검증 실패 — 공문의 법적 근거를 먼저 수정 또는 확인해야 합니다.\n"+string.Join("\n",citationFailures.Distinct());
             var directBasis=ReviewHints.LivelihoodBasis(doc,evidence);
-            var candidates=directBasis.Count>0?directBasis:LawDiscovery.Rank(evidence.Where(e=>!originalEvidence.Contains(e)&&!diagnosticLabels.Contains(Commands.Normalize(e.Label))),plan,6);
+            var correctionBasis=ReviewHints.ConditionalSources(doc,evidence);
+            var candidates=directBasis.Count>0?directBasis:correctionBasis.Count>0?correctionBasis:LawDiscovery.Rank(evidence.Where(e=>!originalEvidence.Contains(e)&&!diagnosticLabels.Contains(Commands.Normalize(e.Label))),plan,6);
             if(ReviewHints.IsLivelihoodAmountInquiry(doc)&&evidence.Any(ReviewHints.IsSurveyNoticeNotPayment))
                 notes+="\n제25조는 조사 결과의 통보에 관한 규정이며 지급액 산정의 직접 근거가 아닙니다.";
             if(directBasis.Count>0)notes+="\n제8조제2항은 선정기준, 제8조제3항은 최저보장수준과 관련됩니다. 신규 결정과 기존 급여 변경 여부는 별도 확인하세요.";
@@ -476,7 +481,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             return await ReviewFamilies(doc,plan,evidence,warnings,candidateInfo,checkPoints,ct,report);
         string reviewPrompt=nonlegal?
             "요청된 문서 보조 기능을 수행한다. 법적 근거를 새로 만들어 넣지 않는다. 계산은 검산 근거를 표시하고 확정하지 않는다. JSON {status,summary,rewrite,sourceIds:[]}":
-            "한국 행정문서 검토. 문서 목적(통보·협조·결정 등)을 먼저 구분한다. 날짜는 적용시점이며 법령 원문에 같은 날짜가 없다는 이유로 규정 부재 판단 금지. 가능 변동 원인은 사실로 단정하지 않는다. 제공된 공식 원문만 근거로 판단한다. 직접 적용되는 sourceIds만 선택하며 단순 관련/조건부는 summary에 설명한다. 사실관계 부족·예외·효력·관할 불확실하면 판단 유보/보완 권고. 확인되지 않은 조문은 절대 인용하지 않는다. summary에 1. 검토 의견 2. 부족한 사실 및 확인 사항 3. 수정 방향을 한국어로 간결하고 구체적으로 설명한다. 원문에 없는 법령 번호를 쓰지 말고 출처 ID로 설명한다. JSON {status,summary,sourceIds:[\"S1\"]}. status는 적합/보완 권고/부적합/판단 유보 중 하나.";
+            "한국 행정문서 검토. 문서 목적(통보·협조·결정 등)을 먼저 구분한다. 해당 업무의 핵심 질문과 직접 관련된 규율만 설명하며 같은 법령의 다른 업무 주제는 제외한다. 날짜는 적용시점이며 법령 원문에 같은 날짜가 없다는 이유로 규정 부재 판단 금지. 가능 변동 원인은 사실로 단정하지 않는다. 제공된 공식 원문만 근거로 판단한다. 직접 적용되는 sourceIds만 선택하며 단순 관련/조건부는 summary에 설명한다. 사실관계 부족·예외·효력·관할 불확실하면 판단 유보/보완 권고. 확인되지 않은 조문은 절대 인용하지 않는다. summary에 1. 검토 의견 2. 부족한 사실 및 확인 사항 3. 수정 방향을 한국어로 간결하고 구체적으로 설명한다. 원문에 없는 법령 번호를 쓰지 말고 출처 ID로 설명한다. JSON {status,summary,sourceIds:[\"S1\"]}. status는 적합/보완 권고/부적합/판단 유보 중 하나.";
         if(originalEvidence.Count>0)reviewPrompt+=" originalCitationIds는 사용자가 문서에 직접 인용한 조항이다. 각각의 실제 원문과 문서가 주장하는 행정행위의 대상·요건·권한·효과를 독립 비교한다. 동일 법률 또는 키워드 일치는 충분하지 않다. 각 ID의 적용 적합성을 citationChecks:[{id,verdict,reason,quote}]으로 모두 반환한다. verdict는 직접 관련/간접 관련/부적합/판단 유보 중 하나이며, reason은 조문이 정한 내용과 문서의 주장 간 일치·불일치를 구체적으로 설명한다. quote는 해당 ID 원문에서 연속된 핵심 표현을 그대로 발췌한다(5자 이상 200자 이하, 생략 부호나 바꿔쓰기 금지). 간접 관련, 부적합, 판단 유보 조항이 하나라도 있으면 적합으로 평가하지 않는다. sourceIds에는 직접 적용 가능한 근거만 넣는다.";
         if(includeProofread)reviewPrompt+=" "+ProofreadInstruction+" JSON 응답에 proofread 필드를 추가한다.";
         object Payload(List<Evidence> sources)=>new {document=doc,mode=c.Mode,scope=c.Scope,jurisdiction=settings.Jurisdiction,sources=sources.Select(x=>new{x.Id,x.Label,x.Text,x.Effective}),originalCitationIds=originalEvidence.Select(e=>e.Id),warnings};

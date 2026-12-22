@@ -571,6 +571,30 @@ Assert(multiProfile.FocusMulti&&multiProfile.Domains.Length==4&&multiProfile.Pri
 var multiQuote=new Evidence("S1","가상법 제1조","가상 급여 변경 사유 확인","20200101","");
 var groundedJson=System.Text.Json.JsonSerializer.SerializeToElement(new{opinions=new[]{new{id="S1",quote="급여 변경 사유",opinion="실제 사유를 확인하세요."},new{id="S9",quote="급여 변경 사유",opinion="다른 분야의 미확인 근거"}}});
 Assert(Reviewer.GroundedLawOpinion(groundedJson,[multiQuote])=="실제 사유를 확인하세요. [S1]","only own batch source with verified excerpt accepted");
+// v0.5.11: an exact topic is a mandatory gate, not just a score bonus.
+const string correctionQuery="국민기초생활보장 수급자 중 교정시설 입소자로 파악된 대상자가 있어「사회보장급여의 이용·제공 및 수급권자 발굴에 관한 법률」제19조에 의거, 교정시설 수용 여부를 확인 의뢰하오니 회신하여 주시기 바랍니다.";
+var correctionPlan=LawDiscovery.Plan(correctionQuery);
+Assert(correctionPlan.Focus is {Length:1}&&correctionPlan.Focus[0][0]=="교정시설","correction topic extracted independently of legal title");
+var unrelatedCorrection=new Evidence("Z1",new Citation(ReviewHints.Basic,"99조").Label,"국민기초생활보장 수급자 사회보장급여 부양능력 자활사업 외국에 체류한 기간", "20200101","");
+var matchingCorrection=new Evidence("Z2",new Citation(ReviewHints.Basic,"22조","4").Label,"교정 등 관련 전산망 또는 자료를 이용하려는 경우 협조 요청", "20200101","");
+Assert(LawDiscovery.Rank([unrelatedCorrection,matchingCorrection],correctionPlan).Select(e=>e.Id).SequenceEqual(new[]{"Z2"}),"correction laws gate unrelated welfare rules");
+Assert(LawDiscovery.Rank([unrelatedCorrection],correctionPlan).Count==0,"no unrelated fallback when correction evidence missing");
+Assert(ReviewHints.TopicMatches("국외 체류 기간",ReviewHints.FocusTopics("국민기초생활보장 해외 체류"))&&!ReviewHints.TopicMatches("교정시설 수용",ReviewHints.FocusTopics("국민기초생활보장 해외 체류")),"reverse topic gating for travel inquiry");
+var correctionGuideDir=Path.Combine(Path.GetTempPath(),"LawCheckAI-focus-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(correctionGuideDir);
+try{
+    File.WriteAllText(Path.Combine(correctionGuideDir,"국민기초생활보장 사업안내.txt"),"국민기초생활보장 해외 체류 기간과 부양능력 자활사업 공통서식 가상 지침.");
+    File.WriteAllText(Path.Combine(correctionGuideDir,"국민기초생활보장 교정.txt"),"교정시설 수용 여부 확인 및 자료 협조 요청 가상 지침.");
+    var relevantGuides=await new GuidelineIndex().SearchAsync(correctionGuideDir,correctionQuery,CancellationToken.None);
+    Assert(relevantGuides.Sources.Length==1&&relevantGuides.Sources[0].File.EndsWith("교정.txt"),"exclude unrelated same-program guideline files");
+    var mixedGuide=new GuidelineEvidence("G1","가상.txt","1","교정시설 수용 여부 확인. 해외 체류 기간 초과.",1,1);
+    var irrelevantOpinion=System.Text.Json.JsonSerializer.SerializeToElement(new{status="판단 유보",opinions=new[]{new{id="G1",quote="해외 체류 기간 초과",opinion="해외 체류 기간 초과를 확인하세요."},new{id="G1",quote="교정시설 수용 여부",opinion="해외 체류 기간 초과를 확인하세요."},new{id="G1",quote="교정시설 수용 여부",opinion="교정시설 수용 여부를 확인하세요."}}});
+    var filteredOpinions=GuidelineReviewer.NormalizeGroundedResponse(irrelevantOpinion,[mixedGuide],correctionQuery);
+    Assert(filteredOpinions.GetProperty("summary").GetString()=="교정시설 수용 여부를 확인하세요. [G1]","reject unrelated opinion even with valid source ID and quote");
+}finally{Directory.Delete(correctionGuideDir,true);}
+var correctionReplacement=Reviewer.WithRecommendedDraft(new Finding("판단 유보","인용 근거 확인 필요","",synthetic,[],BlockLegalDraft:true),correctionQuery,true);
+Assert(correctionReplacement.BlockLegalDraft&&correctionReplacement.RecommendedDraft.Contains("제22조제4항")&&correctionReplacement.RecommendedDraft.Contains("제23조제2항")&&!correctionReplacement.RecommendedDraft.Contains("제19조")&&correctionReplacement.RecommendedDraft.Contains("수용 여부"),"verified conditional correction citation replacement");
+Assert(Reviewer.WithRecommendedDraft(new Finding("판단 유보","인용 근거 확인 필요","",[synthetic[0]],[],BlockLegalDraft:true),correctionQuery,true).RecommendedDraft=="","missing correction pair must not produce replacement");
 await UpdateTests.Run();
 CorrectionDiffTests.Run();
 Console.WriteLine("All tests passed.");

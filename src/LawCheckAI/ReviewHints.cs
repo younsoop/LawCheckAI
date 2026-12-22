@@ -10,6 +10,33 @@ public static class ReviewHints {
     public const string Social="사회보장급여의 이용ㆍ제공 및 수급권자 발굴에 관한 법률";
     // Public vocabulary only: infer a search scope, not a person's eligibility.
     public static bool HasAny(string normalized,params string[] terms)=>terms.Any(normalized.Contains);
+    // Topic groups are independent of the program name and of a cited statute's title.
+    // A known specific topic must occur in the retrieved text, not just its filename or label.
+    static readonly string[][] SpecificTopics=[
+        ["교정시설","교도소","구치소","수용자","수용기간","수용여부","형집행","형의집행"],
+        ["해외체류","국외체류","외국체류","외국에체류","국외에체류","해외에체류","출국기간","해외출국"],
+        ["부양의무자","부양능력","부양비","부양거부","부양기피","부양곤란","부양의무","부양받을수없는"],
+        ["자활사업","자활근로","조건부수급자","조건부수급","조건불이행"],
+        ["위반건축물","불법건축물","불법건축","위반건축","무허가건축","무신고건축","불법증축","무단증축"],
+        ["원상회복","원상복구","원상복원","시정명령","시정조치","철거","해체"],
+        ["소득인정액","소득평가액","재산의소득환산액"],
+        ["가구원변동","가구구성","가구원수","가구원변경","보장가구"],
+        ["장애정도","장애등급","장애인등록"],
+        ["임차급여","임차료","기준임대료"]
+    ];
+    public static string[][] FocusTopics(string doc){
+        var n=Commands.Normalize(doc);
+        foreach(var c in Commands.ExtractCitations(doc))
+            n=n.Replace(Commands.Normalize(c.Name),"",StringComparison.Ordinal);
+        return SpecificTopics.Where(group=>group.Any(t=>n.Contains(t,StringComparison.Ordinal))).ToArray();
+    }
+    public static bool TopicMatches(string text,string[][] topics,bool legal=false){
+        if(topics.Length==0)return true;
+        var n=Commands.Normalize(text);
+        return topics.Any(g=>g.Any(t=>n.Contains(t,StringComparison.Ordinal))||
+            (legal&&g[0]=="교정시설"&&n.Contains("교정")&&HasAny(n,"자료","전산망","협조")));
+    }
+    public static string TopicSummary(string doc)=>string.Join(", ",FocusTopics(doc).Select(g=>g[0]));
     public static bool IsBenefitChange(string doc){
         var n=Commands.Normalize(doc);
         return HasAny(n,"급여","연금","양육비","수당")&&HasAny(n,"변동","변경","증액","감액","환수","반환","과오지급","소급","중지","정지");
@@ -89,6 +116,25 @@ public static class ReviewHints {
         basis=LivelihoodBasis(body,sources);
         if(basis.Count!=2)return "";
         return "1. 관련 근거\n"+LawOrder.RelatedLines(basis)+"\n\n2. "+remaining;
+    }
+    public static string ReplaceCorrectionCitationDraft(string body,IEnumerable<Evidence> evidence,out List<Evidence> basis){
+        basis=[];
+        var refs=Commands.ExtractCitations(body);
+        if(!IsCorrectionInquiry(body)||refs.Count!=1||Commands.HasUnresolvedCitation(body)||
+            Commands.Normalize(refs[0].Name)!=Commands.Normalize(Social)||refs[0].Article!="19조"||
+            refs[0].Paragraph is not ("" or "1" or "2")||refs[0].Item!=""||refs[0].Subitem!="")return "";
+        var current=evidence.Where(e=>LawDiscovery.Current(new LawHit(Basic,"","eflaw",e.Effective,"",""))).ToList();
+        var pair=ConditionalSources(body,current);
+        if(pair.Count!=2)return "";
+        // Remove only the exact, recognized citation phrase; retain all remaining facts.
+        var pattern=@"「사회보장급여의\s*이용[·ㆍ・]제공\s*및\s*수급권자\s*발굴에\s*관한\s*법률」\s*제\s*19\s*조(?:\s*제?\s*[12]\s*항)?\s*에\s*(?:의거하여|의거|따라)\s*[,，]?\s*";
+        var matches=Regex.Matches(body,pattern);
+        if(matches.Count!=1)return "";
+        var remaining=Regex.Replace(body,pattern," ").Trim();
+        if(Commands.ExtractCitations(remaining).Count>0||Commands.HasUnresolvedCitation(remaining))return "";
+        remaining=remaining.Replace("수용 여부를 확인 의뢰하오니","수용 여부를 확인하고자 자료를 요청하오니",StringComparison.Ordinal);
+        basis=pair;
+        return "※ 보장기관의 확인조사 및 자료 요청 권한·범위를 확인한 경우에만 사용하세요.\n\n1. 관련 근거 (적용 여부 확인 필요)\n"+LawOrder.RelatedLines(basis)+"\n\n2. "+remaining;
     }
     public static List<Citation> Candidates(string doc){
         var refs=new List<Citation>();

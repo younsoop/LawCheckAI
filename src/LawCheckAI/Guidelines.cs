@@ -77,6 +77,7 @@ public sealed class GuidelineProfile {
     public string[] Domains {get;}
     public bool FocusLivelihood {get;}
     public bool FocusMulti {get;}
+    public string[][] FocusTopics {get;}
     public string[] ExplicitDomains {get;}
     public string[] Anchors {get;}
     public string[] Expanded {get;}
@@ -86,6 +87,7 @@ public sealed class GuidelineProfile {
         var direct=Rules.Where(d=>d.Triggers.Any(t=>q.Contains(t,StringComparison.Ordinal))).ToArray();
         ExplicitDomains=direct.Select(d=>d.Name).ToArray();
         FocusMulti=ReviewHints.IsBenefitChange(query)&&ExplicitDomains.Length>=2;
+        FocusTopics=FocusMulti?[]:ReviewHints.FocusTopics(query);
         bool explicitDomain=direct.Any(d=>d.Name!="국민기초생활보장"||d.Titles.Any(t=>q.Contains(t,StringComparison.Ordinal)));
         foreach(var d in direct){
             // A named benefit outranks an implicit shared concept (e.g. medical + support obligations).
@@ -368,7 +370,7 @@ public sealed class GuidelineIndex {
             var info=LoadSnapshot(root,ct)?ReusedInfo():Refresh(root,ct,false);
             var profile=new GuidelineProfile(query);
             var terms=profile.Anchors.SelectMany(Tokens).Concat(Tokens(query)).Distinct().Take(160).ToArray();
-            var expanded=profile.Expanded.SelectMany(Tokens).Distinct().Where(t=>!terms.Contains(t)).Take(100).ToArray();
+            var expanded=profile.Expanded.Concat(profile.FocusTopics.SelectMany(g=>g)).SelectMany(Tokens).Distinct().Where(t=>!terms.Contains(t)).Take(100).ToArray();
             var hits=new Dictionary<int,(double Score,int Matches)>();
             void Accumulate(string term,double factor,bool direct){
                 ct.ThrowIfCancellationRequested();
@@ -387,11 +389,13 @@ public sealed class GuidelineIndex {
                 int exact=profile.Anchors.Count(t=>compact.Contains(t,StringComparison.Ordinal));
                 int alias=profile.Expanded.Count(t=>compact.Contains(t,StringComparison.Ordinal));
                 // A filename is never enough. Known topics need a direct concept or a controlled alias in the text.
-                if(profile.Anchors.Length>0&&exact==0&&alias==0)continue;
+                if(!ReviewHints.TopicMatches(c.Text,profile.FocusTopics))continue;
+                if(profile.FocusTopics.Length==0&&profile.Anchors.Length>0&&exact==0&&alias==0)continue;
                 if(profile.FocusMulti&&(!profile.ExplicitDomains.Contains(profile.FileDomain(c.File))||
                     !ReviewHints.HasAny(compact,"변동","변경","환수","반환","과오지급","과다지급","소급","증액","감액","정산")))continue;
-                if(profile.Anchors.Length==0&&h.Value.Matches<Math.Min(2,terms.Length))continue;
+                if(profile.FocusTopics.Length==0&&profile.Anchors.Length==0&&h.Value.Matches<Math.Min(2,terms.Length))continue;
                 if(!priorityByFile.TryGetValue(c.File,out int priority))priorityByFile[c.File]=priority=profile.Priority(c.File);
+                if(profile.FocusTopics.Length>0&&profile.ExplicitDomains.Length>0&&priority==0&&profile.FileDomain(c.File)!="")continue;
                 if(profile.FocusLivelihood&&(priority==0||!compact.Contains("생계급여",StringComparison.Ordinal)||
                     !(compact.Contains("소득인정액",StringComparison.Ordinal)||compact.Contains("선정기준",StringComparison.Ordinal)||compact.Contains("급여액",StringComparison.Ordinal))))continue;
                 double score=h.Value.Score+exact*8+alias*2;

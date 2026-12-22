@@ -25,7 +25,7 @@ public static class LawOrder {
     public static string RelatedLines(IEnumerable<Evidence> input)=>string.Join("\n",Evidence(input).Select((x,i)=>"  "+(i<14?"가나다라마바사아자차카타파하"[i].ToString():(i+1).ToString())+". "+x.Label));
 }
 
-public record LawSearchPlan(string[] Terms,string[][] Groups,string[]? PrimaryLaws=null);
+public record LawSearchPlan(string[] Terms,string[][] Groups,string[]? PrimaryLaws=null,string[][]? Focus=null);
 public record DiscoveryResult(List<Evidence> Sources,List<string> Warnings,bool Attempted);
 public static class LawDiscovery {
     // Static PUBLIC legal vocabulary only. Never transmit arbitrary document prose.
@@ -88,7 +88,16 @@ public static class LawDiscovery {
             if(norm.Contains("지급액")||norm.Contains("급여액"))groups.Add(["지급액","급여액","급여 금액"]);
         }
         groups=groups.Take(primary.Length>0?12:6).ToList();
-        return new(groups.Select(g=>g[0]).Distinct().Take(4).ToArray(),groups.ToArray(),primary);
+        string[][] focus=Families(new LawSearchPlan([],[],primary)).Length>1&&ReviewHints.IsBenefitChange(document+" "+explicitKeywords)?[]:ReviewHints.FocusTopics(document+" "+explicitKeywords);
+        if(focus.Length>0&&primary.Length>0){
+            // Use public topic vocabulary first; general program terms never outrank a specific question.
+            groups=focus.Concat(groups).DistinctBy(g=>Commands.Normalize(g[0])).ToList();
+        }
+        else if(focus.Length>0){
+            foreach(var topic in focus)
+                if(!groups.Any(g=>g.Any(t=>topic.Any(f=>Commands.Normalize(t)==Commands.Normalize(f)))))groups.Add(topic);
+        }
+        return new(groups.Select(g=>g[0]).Distinct().Take(4).ToArray(),groups.ToArray(),primary,focus);
     }
     public static bool IsPublicKeywordQuery(string s){
         if(s.Length>100||Commands.Sensitive(s)||!Regex.IsMatch(s,@"^[가-힣 ,;/·ㆍ]+$"))return false;
@@ -111,6 +120,7 @@ public static class LawDiscovery {
             var header=text.Length>100?text[..100]:text;
             foreach(var g in plan.Groups.Where(g=>g[0] is "급여 변경" or "환수"))if(Matches(header,g))score+=24;
         }
+        if(plan.Focus is {Length:>0}&&ReviewHints.TopicMatches(e.Text,plan.Focus,true))score+=40;
         if(Scoped(plan)&&InScope(e,plan)&&score>0){
             var title=Commands.Normalize(Commands.Cite(e.Label)?.Name??"");
             if(plan.PrimaryLaws!.Any(n=>!n.EndsWith("시행령")&&!n.EndsWith("시행규칙")&&Commands.Normalize(n)==title))score+=3;
@@ -118,12 +128,13 @@ public static class LawDiscovery {
         return score;
     }
     static bool Relevant(Evidence e,LawSearchPlan plan){
-        if(!InScope(e,plan))return false;
+        if(!InScope(e,plan)||!ReviewHints.TopicMatches(e.Text,plan.Focus??[],true))return false;
         if(!Scoped(plan))return Score(e,plan)>=5;
         var body=Commands.Normalize(e.Text);
         // Generic selection/payment/recipient matches cannot alone establish relevance.
         var actions=plan.Groups.Where(g=>g[0] is "급여 변경" or "환수").ToArray();
         if(actions.Length>0)return actions.Any(g=>Matches(body,g));
+        if(plan.Focus is {Length:>0})return true;
         var substantive=plan.Groups.Where(g=>!Generic(g[0])).ToArray();
         return (substantive.Length==0?plan.Groups:substantive).Any(g=>Matches(body,g));
     }
