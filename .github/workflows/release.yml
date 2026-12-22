@@ -54,6 +54,7 @@ jobs:
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Check whether release already exists
+        if: github.ref == 'refs/heads/main'
         id: existing
         shell: pwsh
         env:
