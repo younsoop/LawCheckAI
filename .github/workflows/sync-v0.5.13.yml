@@ -1,0 +1,60 @@
+name: Synchronize verified v0.5.13 release
+on:
+  push:
+    branches: [release-sync-v0.5.13]
+    paths: ['.github/workflows/sync-v0.5.13.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lawcheckai-windows-release
+  cancel-in-progress: false
+jobs:
+  synchronize:
+    if: github.repository == 'younsoop/LawCheckAI' && github.ref == 'refs/heads/release-sync-v0.5.13'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify assets and synchronize release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ce8a59053d8af4e8ac692b743e345f3858de5108
+          OLD_COMMIT: d7a32fff5ac0497ade0ff06389528d107ff139d0
+          EXPECT_MAIN: d1f3a5f213096df14df0dd4d02174750c2b19f88
+          TAG: v0.5.13
+          EXPECTED_ASSETS: '[{"name":"LawCheckAI-win-x64.zip","size":74862050,"digest":"sha256:4952778bec756d6d47f84b651bc5c2e37e6e5e1f52dd6d5dc0b91ab9263eeea1"},{"name":"LawCheckAI_Setup.exe","size":52682819,"digest":"sha256:f9164adbcc471ee14144e78791fa0239537c35da9e50f98a1441ff855429f362"},{"name":"LawCheckAI_v0.5.13_Source.zip","size":255391,"digest":"sha256:cfe75728f41fc71fc4ad0a0b360b0b2607d75206ff0ed02309f3f5d0cd3fa097"},{"name":"SHA256SUMS.txt","size":275,"digest":"sha256:bbf2f41f3a8e62ebc5db2baf7db598ee7b97b32ef8cfad81f912d2e357f134f3"}]'
+        run: |
+          set -euo pipefail
+          git fetch origin main --tags
+          test "$(git rev-parse origin/main)" = "$EXPECT_MAIN"
+          git merge-base --is-ancestor "$EXPECT_MAIN" "$TARGET"
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$OLD_COMMIT"
+          OLD_REF="$(git rev-parse "refs/tags/$TAG")"
+          git show "$TARGET:src/LawCheckAI/LawCheckAI.csproj" | grep -F '<Version>0.5.13</Version>'
+          RELEASE="$RUNNER_TEMP/release-v0513.json"
+          NOTES="$RUNNER_TEMP/notes-v0513.md"
+          verify_release() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RELEASE"
+            jq -e --arg tag "$TAG" '.tag_name==$tag and .draft==false and .prerelease==false and (.immutable!=true)' "$RELEASE"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = "$TAG"
+            jq -e --argjson expected "$EXPECTED_ASSETS" '(.assets | map(select(.state=="uploaded") | {name,size,digest}) | sort_by(.name)) == ($expected | sort_by(.name))' "$RELEASE"
+          }
+          verify_release
+          jq -r '.assets[] | [.name,.size,.digest] | @tsv' "$RELEASE"
+          git show "$TARGET:RELEASE_NOTES.md" | awk '/^# LawCheck AI v0\.5\.12/{exit} {print}' > "$NOTES"
+          head -n1 "$NOTES" | grep -Fx '# LawCheck AI v0.5.13'
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "LawCheck AI v0.5.13" --notes-file "$NOTES" --latest
+          verify_release
+          jq -e '.name=="LawCheck AI v0.5.13" and (.body | startswith("# LawCheck AI v0.5.13"))' "$RELEASE"
+          git checkout --detach "$TARGET"
+          jq '{schema:1,repository:"younsoop/LawCheckAI",tag:.tag_name,prerelease:.prerelease,published:.published_at,notes:.body,setupBytes:(.assets[]|select(.name=="LawCheckAI_Setup.exe")|.size),sha256:(.assets[]|select(.name=="LawCheckAI_Setup.exe")|.digest|sub("^sha256:";""))}' "$RELEASE" > update-manifest.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add update-manifest.json
+          git commit -m 'Synchronize verified v0.5.13 release manifest [manual release]'
+          git push --atomic "--force-with-lease=refs/tags/$TAG:$OLD_REF" origin "$TARGET:refs/tags/$TAG" "HEAD:refs/heads/main"
+          git ls-remote origin "refs/tags/$TAG" refs/heads/main
+          verify_release
+          echo 'Verified: release notes, latest label, all four unchanged assets, correct tag and main manifest.'
