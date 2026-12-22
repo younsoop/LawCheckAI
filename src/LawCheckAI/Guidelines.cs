@@ -131,7 +131,16 @@ public sealed class GuidelineProfile {
         if(title.Contains("사회보장급여공통업무",StringComparison.Ordinal)||title.Contains("사회보장급여공통",StringComparison.Ordinal))return Common;
         return Rules.FirstOrDefault(r=>r.Titles.Any(t=>title.Contains(t,StringComparison.Ordinal)))?.Name??"";
     }
-    public bool AllowsFile(string file)=>!RestrictFiles||AllowedDomains.Contains(FileDomain(file));
+    public bool AllowsFile(string file){
+        if(!RestrictFiles)return true;
+        var domain=FileDomain(file);
+        if(!AllowedDomains.Contains(domain))return false;
+        // A housing-only question uses the three requested official guide families,
+        // not other training/reference material which happens to share the program name.
+        if(ExplicitDomains.Length==1&&ExplicitDomains[0]=="주거급여"&&domain!=Common)
+            return Compact(Path.GetFileNameWithoutExtension(file)).Contains("사업안내",StringComparison.Ordinal);
+        return true;
+    }
     public int Priority(string file){
         if(!AllowsFile(file))return 0;
         if(FileDomain(file)==Common)return RestrictFiles?1:0;

@@ -638,11 +638,11 @@ var housingGuideDir=Path.Combine(Path.GetTempPath(),"LawCheckAI-housing-"+Guid.N
 Directory.CreateDirectory(housingGuideDir);
 try{
     string[] relatedFiles=["★ 2026년 주거급여 사업안내.txt","★ 2026년 국민기초생활보장 사업안내.txt","★ 2026년 사회보장급여공통업무 안내.txt"];
-    string[] unrelatedFiles=["2026년 장애인연금 사업안내(최종).txt","2026년 한부모가족지원사업 안내.txt","2026년 긴급복지지원사업 안내.txt","2026년 기초연금 사업안내.txt","2026년 의료급여 사업안내.txt","자료분류미확인.txt"];
+    string[] unrelatedFiles=["2026년 장애인연금 사업안내(최종).txt","2026년 한부모가족지원사업 안내.txt","2026년 긴급복지지원사업 안내.txt","2026년 기초연금 사업안내.txt","2026년 의료급여 사업안내.txt","자료분류미확인.txt","국민기초생활보장 제도의 이해.txt"];
     int housingFixtureNumber=0;
     foreach(var file in relatedFiles.Concat(unrelatedFiles))
         File.WriteAllText(Path.Combine(housingGuideDir,file),"가상 시험 "+(++housingFixtureNumber)+" 주거급여 수급자 소득 변동 확인에 필요한 산업재해보상보험 지급 내역 및 보험급여원부 자료 요청.");
-    const string irrelevantHousingFile="주거급여 해외 체류.txt";
+    const string irrelevantHousingFile="주거급여 사업안내 해외 체류.txt";
     File.WriteAllText(Path.Combine(housingGuideDir,irrelevantHousingFile),"주거급여 수급자 소득 변동 적정성 확인 및 해외 체류 기간. 가상 시험.");
     var housingIndex=new GuidelineIndex();
     var housingHits=await housingIndex.SearchAsync(housingGuideDir,housingInquiry,CancellationToken.None);
