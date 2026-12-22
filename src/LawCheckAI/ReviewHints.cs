@@ -150,12 +150,83 @@ public static class ReviewHints {
         basis=pair;
         return "※ 보장기관의 확인조사 및 자료 요청 권한·범위를 확인한 경우에만 사용하세요.\n\n1. 관련 근거 (적용 여부 확인 필요)\n"+LawOrder.RelatedLines(basis)+"\n\n2. "+remaining;
     }
+    // An existing-recipient investigation and the data-cooperation procedure are
+    // separate legal elements. A matching keyword alone is not a verified chain.
+    static readonly string[][] SocialRequestRecords=[
+        ["산업재해보상보험","산재보험","산재급여","보험급여원부"],
+        ["건강보험","건강보험자격","건강보험료"],
+        ["고용보험","고용보험자격","고용보험료"],
+        ["국민연금","국민연금원부","국민연금가입"]
+    ];
+    static string[][] RequestedSocialRecords(string doc){
+        var n=Commands.Normalize(Commands.WithoutCitations(doc));
+        return SocialRequestRecords.Where(g=>g.Any(n.Contains)).ToArray();
+    }
+    public static bool IsSocialDataInquiry(string doc){
+        var n=Commands.Normalize(Commands.WithoutCitations(doc));
+        return !IsCorrectionInquiry(doc)&&IsDataInquiry(doc)&&n.Contains("수급자")&&
+            HasAny(n,"급여의적정성","급여적정성","소득변동","소득인정액","확인조사")&&
+            HasAny(n,"내역","원부","자료","정보","조회")&&RequestedSocialRecords(doc).Length>0;
+    }
+    public static List<Evidence> SocialInquiryBasis(string doc,IEnumerable<Evidence> sources){
+        if(!IsSocialDataInquiry(doc))return [];
+        var current=sources.Where(e=>LawDiscovery.Current(new LawHit(Social,"","eflaw",e.Effective,"",""))).ToArray();
+        Evidence? Find(Citation c,Func<string,bool> test)=>current.FirstOrDefault(e=>
+            Commands.Normalize(e.Label)==Commands.Normalize(c.Label)&&test(Commands.Normalize(e.Text)));
+        var records=RequestedSocialRecords(doc);
+        var cooperation=Find(new(Social,"7조","4"),n=>n.Contains("보장기관의장")&&n.Contains("자료")&&
+            n.Contains("협조를요청")&&records.All(g=>n.Contains(g[0],StringComparison.Ordinal)));
+        var investigation=Find(new(Social,"19조"),n=>n.Contains("수급자에대한사회보장급여의적정성")&&
+            n.Contains("제7조제1항")&&n.Contains("조사할수있다")&&
+            n.Contains("제7조제2항부터제5항까지")&&n.Contains("준용"));
+        return cooperation==null||investigation==null?[]:LawOrder.Evidence([cooperation,investigation]);
+    }
+    // Keep the document body distinct from legal citations. A single recognized
+    // leading citation may be moved to the numbered grounds list; never drop others.
+    static string SocialInquiryBody(string doc){
+        if(!IsSocialDataInquiry(doc)||Commands.HasUnresolvedCitation(doc))return "";
+        string remaining=doc.Trim();
+        var refs=Commands.ExtractCitations(doc);
+        if(refs.Count>0){
+            if(refs.Count!=1||Commands.Normalize(refs[0].Name)!=Commands.Normalize(Social)||
+                !((refs[0].Article=="7조"&&refs[0].Paragraph=="4")||(refs[0].Article=="19조"&&refs[0].Paragraph is "" or "1" or "2"))||
+                refs[0].Item!=""||refs[0].Subitem!="")return "";
+            var prefix=Regex.Match(remaining,@"^「사회보장급여의\s*이용[·ㆍ・]제공\s*및\s*수급권자\s*발굴에\s*관한\s*법률」\s*제\s*(?:7\s*조\s*제?\s*4\s*항|19\s*조(?:\s*제?\s*[12]\s*항)?)\s*에\s*(?:의거하여|의거|따라)\s*[,，]?\s*");
+            if(!prefix.Success)return "";
+            remaining=remaining[prefix.Length..].Trim();
+        }
+        if(remaining.Length==0||Commands.ExtractCitations(remaining).Count>0||Commands.HasUnresolvedCitation(remaining))return "";
+        // Narrow meaning-preserving rewrite for repetitive requests for a named
+        // record. Preserve the requested program, remaining details and deadline.
+        var revised=Regex.Replace(remaining,
+            @"(?<program>주거급여|생계급여|의료급여|교육급여)\s*수급자\s*중\s*소득\s*변동\s*및\s*급여의\s*적정성을\s*확인하고자\s*산재보험\s*(?:급여\s*)?지급\s*상세\s*내역을\s*확인하고자\s*보험급여원부를\s*의뢰하오니",
+            "${program} 수급자의 소득 변동 여부 및 급여의 적정성을 확인하기 위하여 산재보험 급여 지급 상세 내역(보험급여원부)을 요청하오니");
+        revised=Regex.Replace(revised,@"(?<!\d)(?:\*\*)?(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(\([월화수목금토일]\))(?:까지)?(?:\*\*)?",
+            m=>$"{m.Groups[1].Value}. {m.Groups[2].Value}. {m.Groups[3].Value}.{m.Groups[4].Value}"+(m.Value.Contains("까지")?"까지":""));
+        revised=Proofreading.Apply(revised,"").Text;
+        return Reviewer.SafeProofread(remaining,revised);
+    }
+    public static string SocialInquiryDraft(string doc,IEnumerable<Evidence> sources,out List<Evidence> basis){
+        basis=[];
+        var remaining=SocialInquiryBody(doc);
+        if(remaining=="")return "";
+        var verified=SocialInquiryBasis(doc,sources);
+        if(verified.Count!=2)return "";
+        basis=verified;
+        var lines=string.Join("\n",basis.Select((e,i)=>"   "+"가나"[i]+". "+e.Label.Replace('ㆍ','·')));
+        return "1. 관련 근거\n"+lines+"\n\n2. 위 관련 근거에 따라 "+remaining;
+    }
+    public static string SocialInquiryWordingOnly(string doc){
+        var remaining=SocialInquiryBody(doc);
+        return remaining==""?"":"1. 관련 근거 (적용 여부 확인 필요)\n   (미확인 — 확인 후 기재)\n\n2. "+remaining;
+    }
     public static List<Citation> Candidates(string doc){
         var refs=new List<Citation>();
         // Reviewed candidate provisions for the specific livelihood-payment context.
         // Every exact paragraph must still be verified through the current official API.
         if(IsLivelihoodAmountInquiry(doc))
             refs.AddRange([new(Basic,"8조","2"),new(Basic,"8조","3")]);
+        if(IsSocialDataInquiry(doc))refs.AddRange([new(Social,"7조","4"),new(Social,"19조")]);
         if(IsCorrectionInquiry(doc))refs.AddRange([new(Basic,"23조","2"),new(Basic,"22조","4"),new(Social,"19조","2"),new(Social,"7조","4")]);
         if(IsBuildingInquiry(doc))refs.AddRange([new("건축법","79조"),new("건축법","80조"),new("건축법","11조"),new("건축법","14조")]);
         var n=Commands.Normalize(doc);
@@ -164,6 +235,7 @@ public static class ReviewHints {
     }
     public static string CheckPoints(string doc){
         var points=new List<string>();
+        if(IsSocialDataInquiry(doc))points.Add("• 기존 수급자의 급여 적정성 확인조사인지, 보장기관의 요청 권한 및 자료 제공 범위를 확인하세요.\n• 확인 목적에 필요한 최소 항목·기간만 요청하고 안전한 회신 방법을 사용하세요.");
         if(IsCorrectionInquiry(doc))points.Add("• 조사 목적: 기존 수급자의 급여 적정성 확인인지 확인하세요.\n• 요청 권한: 보장기관 및 관계 기관의 법적 권한, 자료 이용 절차를 확인하세요.\n• 요청 범위: 수용 여부·수용기간 등 필요한 최소 자료만 요청하세요.\n• 보안: 개인정보의 처리·전송 및 회신 방식은 관련 기준에 따르세요.");
         if(IsBuildingInquiry(doc))points.Add("• 위반 유형: 허가·신고 누락, 증축, 용도변경 여부와 허가 서류를 확인하세요.\n• 시정 조치: 관할 허가권자, 시정명령 요건·기간 및 이행강제금 요건을 확인하세요.\n• 별도 규제: 개발행위가 수반되었는지, 관할 조례와 관련 법령의 적용 조건을 확인하세요.");
         return string.Join("\n",points);

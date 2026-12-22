@@ -155,6 +155,11 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
     // or the specifically checked correction-inquiry clause pair.
     public static Finding WithRecommendedDraft(Finding result,string body,bool consent){
         if(!consent||string.IsNullOrWhiteSpace(body)||SafeProofread(body,body)=="")return result;
+        // An independently verified procedural chain can support a conditional
+        // draft even if an AI verdict was incomplete; unverified citations cannot.
+        var inquiryDraft=ReviewHints.SocialInquiryDraft(body,result.Sources,out var inquiryBasis);
+        if(inquiryDraft!=""&&result.ManualPrompt=="")return result with{Rewrite="",RecommendedDraft=inquiryDraft,RewriteChanges=[],RecommendedChanges=CorrectionDiff.Compare(body.Trim(),inquiryDraft),
+            DraftBasisIds=inquiryBasis.Select(e=>e.Id).ToList(),DraftNotice="검토용 공문 문안 · 제7조제4항과 제19조의 원문 및 준용 관계 확인. 요청 권한·대상·범위는 별도 확인하세요."};
         if(result.BlockLegalDraft){
             string wordingOnly=SafeProofread(body,result.Proofread);
             string replacementDraft=ReviewHints.ReplaceSurveyCitationDraft(wordingOnly!=""?wordingOnly:body,result.Sources,out var verified);
@@ -163,6 +168,9 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
             var correction=ReviewHints.ReplaceCorrectionCitationDraft(wordingOnly!=""?wordingOnly:body,result.Sources,out var correctionBasis);
             if(correction!="")return result with{Rewrite="",RecommendedDraft=correction,RewriteChanges=[],RecommendedChanges=CorrectionDiff.Compare(body.Trim(),correction),
                 DraftBasisIds=correctionBasis.Select(e=>e.Id).ToList(),DraftNotice="검토용 대체 문안 · 공식 원문에서 확인된 확인조사 및 교정자료 협조 조항만 참고했습니다. 적용 권한·범위를 확인하세요."};
+            var inquiryWording=ReviewHints.SocialInquiryWordingOnly(body);
+            if(inquiryWording!="")return result with{Rewrite="",RecommendedDraft=inquiryWording,RewriteChanges=[],RecommendedChanges=CorrectionDiff.Compare(body.Trim(),inquiryWording),DraftBasisIds=[],
+                DraftNotice="법적 근거 미확인 · 인용 조항은 별도 확인 후 기재하세요. 아래 문안은 표현 정리용입니다."};
             return result with{Rewrite="",RecommendedDraft="",RewriteChanges=[],RecommendedChanges=[],DraftBasisIds=[],DraftNotice="인용 근거의 안전한 대체를 확인하지 못했습니다. 표현 교정과 법적 판단은 별개입니다."};
         }
         if(!string.IsNullOrWhiteSpace(result.ManualPrompt))
@@ -444,7 +452,7 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
                 citationFailures.AddRange(x.Failed);diagnosticLabels.UnionWith(x.Diagnostics);
             }
         }
-        if(ReviewHints.ConditionalSources(doc,evidence).Count!=2&&!(ReviewHints.LivelihoodBasis(doc,evidence).Count==2&&evidence.Any(ReviewHints.IsSurveyNoticeNotPayment))&&plan.Terms.Length>0&&(plan.PrimaryLaws is {Length:>0}||keywordSearch||refs.Count==0||evidence.Count==0)){
+        if(ReviewHints.SocialInquiryDraft(doc,evidence,out _) == ""&&ReviewHints.ConditionalSources(doc,evidence).Count!=2&&!(ReviewHints.LivelihoodBasis(doc,evidence).Count==2&&evidence.Any(ReviewHints.IsSurveyNoticeNotPayment))&&plan.Terms.Length>0&&(plan.PrimaryLaws is {Length:>0}||keywordSearch||refs.Count==0||evidence.Count==0)){
             report?.Invoke(plan.PrimaryLaws is {Length:>0}?"명시된 업무 분야의 현행 법령 검색 중":"공식 법령 본문 검색 중");
             candidateInfo+=(candidateInfo==""?"":"\n")+(plan.PrimaryLaws is {Length:>0}?"• 우선 법령: "+string.Join(", ",plan.PrimaryLaws)+"\n":"")+"• 본문 검색어: "+string.Join(", ",plan.Terms);
             if(string.IsNullOrWhiteSpace(oc))warnings.Add("본문 검색: 법제처 OC 인증값을 설정하세요.");
@@ -483,6 +491,9 @@ public sealed class Reviewer(Settings settings,string oc,string key) {
         if(!nonlegal&&evidence.Count==0)return new("원문 조회 실패","법령 후보는 찾았지만 API에서 공식 원문을 확인하지 못했습니다. 아래 조회 오류를 확인하세요. 미확인 조항은 공문에 삽입하지 않습니다.","",evidence,warnings,Candidates:candidateInfo,CheckPoints:checkPoints);
         if(!consent)return new("원문 확인","AI 검토 동의가 없으므로 실질 적합성을 판단하지 않습니다.","",evidence,warnings,Candidates:candidateInfo,CheckPoints:checkPoints,BlockLegalDraft:originalEvidence.Count>0);
         if(doc.Trim()=="")return new("판단 유보","검토 대상 문서가 없습니다.","",evidence,warnings);
+        if(!manual&&!nonlegal&&ReviewHints.SocialInquiryDraft(doc,evidence,out var verifiedInquiry)!=""){
+            return new("보완 권고","기존 수급자 적정성 확인을 위한 자료 협조 요청입니다. "+verifiedInquiry[0].Label+" ["+verifiedInquiry[0].Id+"]은 관련 자료 협조 절차에 관한 근거이며, "+verifiedInquiry[1].Label+" ["+verifiedInquiry[1].Id+"]은 기존 수급자에 대한 확인조사와 제7조제4항의 준용 근거입니다. 두 조항을 함께 제시하되 실제 요청 권한과 제공 범위는 별도 확인하세요.","",evidence,warnings,Candidates:candidateInfo,CheckPoints:checkPoints,DraftBasisIds:verifiedInquiry.Select(e=>e.Id).ToList(),BlockLegalDraft:true);
+        }
         if(manual){
             var prompt=nonlegal?"요청된 문서 보조 작업을 수행하세요. 확인하지 않은 법조항을 추가하지 마세요.":"공식 원문으로 첨부된 출처만 검토하세요. 사용자가 기존에 인용한 조항마다 원문의 실제 규율 내용과 행정행위의 관계를 비교하고, 존재 여부 및 적용 적합성을 따로 설명하세요. 적용의 조건과 예외를 설명하고 출처 ID를 표시하세요. 확인되지 않은 근거는 인용하지 말고 불확실하면 판단 유보하세요.";
             return new("수동 검토 준비","아래 요청문을 복사한 후 ChatGPT에서 직접 붙여넣어 검토하세요. 답변은 이 프로그램에서 자동 검증하거나 자동 삽입하지 않습니다.","",evidence,warnings,Manual(prompt,new{document=doc,mode=c.Mode,scope=c.Scope,jurisdiction=settings.Jurisdiction,sources=evidence.Select(x=>new{x.Id,x.Label,x.Text,x.Effective,x.Url}),originalCitationIds=originalEvidence.Select(e=>e.Id),warnings}),candidateInfo,checkPoints,BlockLegalDraft:originalEvidence.Count>0);

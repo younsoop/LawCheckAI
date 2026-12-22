@@ -658,6 +658,32 @@ try{
     var housingIncomeProfile=new GuidelineProfile("주거급여 수급자 소득인정액 확인");
     Assert(housingIncomeProfile.AllowedDomains.ToHashSet().SetEquals(housingProfile.AllowedDomains),"shared income concepts cannot expand explicit housing scope");
 }finally{Directory.Delete(housingGuideDir,true);}
+// v0.5.13: an actual official source pair, not a model's blanket verdict,
+// controls this narrowly scoped cooperation-request draft. Synthetic fixtures.
+var socialFixtureHit=new LawHit(ReviewHints.Social,"synthetic","eflaw","20261008","","");
+var socialFixtureXml=XDocument.Parse("""
+<법령>
+  <조문단위><조문번호>7</조문번호><조문내용>제7조(가상 시험 조문)</조문내용><항><항번호>④</항번호><항내용>보장기관의 장은 산업재해보상보험 관련 자료를 이용할 경우 협조를 요청할 수 있다. 가상 시험.</항내용></항></조문단위>
+  <조문단위><조문번호>19</조문번호><조문내용>제19조(가상 시험 조문)</조문내용><항><항번호>①</항번호><항내용>수급자에 대한 사회보장급여의 적정성을 확인하기 위하여 제7조제1항의 정보를 조사할 수 있다. 가상 시험.</항내용></항><항><항번호>②</항번호><항내용>제7조제2항부터 제5항까지 준용한다. 가상 시험.</항내용></항></조문단위>
+</법령>
+""");
+var socialCooperation=LawApi.ParseArticles(socialFixtureXml,socialFixtureHit,new Citation(ReviewHints.Social,"7조","4")).Single() with{Id="S71"};
+var socialInvestigation=LawApi.ParseArticles(socialFixtureXml,socialFixtureHit,new Citation(ReviewHints.Social,"19조")).Single() with{Id="S72"};
+var socialSources=new List<Evidence>{socialInvestigation,socialCooperation};
+var socialDraftFinding=new Finding("보완 권고","조건 검토","",socialSources,[],BlockLegalDraft:true);
+var expectedHousingDraft="1. 관련 근거\n   가. 「사회보장급여의 이용·제공 및 수급권자 발굴에 관한 법률」 제7조제4항\n   나. 「사회보장급여의 이용·제공 및 수급권자 발굴에 관한 법률」 제19조\n\n2. 위 관련 근거에 따라 주거급여 수급자의 소득 변동 여부 및 급여의 적정성을 확인하기 위하여 산재보험 급여 지급 상세 내역(보험급여원부)을 요청하오니, 2026. 12. 9.(수)까지 회신하여 주시기 바랍니다.";
+Assert(ReviewHints.Candidates(housingInquiry).Any(x=>x.Article=="7조"&&x.Paragraph=="4"&&x.Name==ReviewHints.Social)&&ReviewHints.Candidates(housingInquiry).Any(x=>x.Article=="19조"&&x.Paragraph==""&&x.Name==ReviewHints.Social),"explicit procedural cross-reference exact candidates");
+var housingDraftFinding=Reviewer.WithRecommendedDraft(socialDraftFinding,housingInquiry,true);
+Assert(housingDraftFinding.RecommendedDraft==expectedHousingDraft&&housingDraftFinding.DraftBasisIds!.SequenceEqual(new[]{"S71","S72"}),"requested numbered housing draft exact text and full law names");
+Assert(Reviewer.WithRecommendedDraft(socialDraftFinding,housingInquiry.Replace("2026.12.9.(수)까지","**2026.12.9.(수)까지**"),true).RecommendedDraft==expectedHousingDraft,"bold date markup normalized without changing deadline");
+Assert(Reviewer.WithRecommendedDraft(socialDraftFinding,housingInquiry.Replace("2026.12.9.(수)","2027.1.15.(금)"),true).RecommendedDraft.Contains("2027. 1. 15.(금)까지"),"different date preserved, no hardcoded deadline");
+Assert(ReviewHints.SocialInquiryBasis(housingInquiry,[socialCooperation]).Count==0&&ReviewHints.SocialInquiryBasis(housingInquiry,[socialInvestigation,socialCooperation with{Text="건강보험 관련 자료 협조를 요청"}]).Count==0,"missing or irrelevant official source cannot authorize new citation");
+Assert(ReviewHints.SocialInquiryBasis(housingInquiry,[socialCooperation,socialInvestigation with{Text="제19조 조사할 수 있다."}]).Count==0,"missing cross-reference is not a verified chain");
+Assert(ReviewHints.SocialInquiryBasis(housingInquiry,[socialCooperation,socialInvestigation with{Effective="29991231"}]).Count==0,"future-effective investigation law is not current");
+var socialMissingDraft=Reviewer.WithRecommendedDraft(socialDraftFinding with{Sources=[socialCooperation]},housingInquiry,true);
+Assert(socialMissingDraft.RecommendedDraft.Contains("적용 여부 확인 필요")&&!socialMissingDraft.RecommendedDraft.Contains("제19조")&&!socialMissingDraft.RecommendedDraft.Contains("제7조제4항"),"unverified basis omitted but wording-only draft retained");
+Assert(ReviewHints.SocialInquiryDraft(housingInquiry+" 「건축법」 제1조",socialSources,out _)=="","additional unrelated original citation is never silently dropped");
+Assert(Reviewer.WithRecommendedDraft(socialDraftFinding,housingInquiry,false).RecommendedDraft=="","no consent no draft");
 await UpdateTests.Run();
 CorrectionDiffTests.Run();
 Console.WriteLine("All tests passed.");

@@ -1,7 +1,7 @@
 name: Windows installer and release
 on:
   push:
-    branches: [main, v0.5.11-topic-focus, v0.5.12-guideline-scope]
+    branches: [main, v0.5.11-topic-focus, v0.5.12-guideline-scope, v0.5.13-official-draft]
     paths:
       - 'src/LawCheckAI/**'
       - '.github/workflows/release.yml'
