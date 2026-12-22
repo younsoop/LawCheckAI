@@ -203,7 +203,7 @@ public sealed class LawApi(string oc) {
         if(exact.Count!=1)throw new InvalidOperationException("정확한 현행 법령을 하나로 확정하지 못했습니다: "+c.Name+" (후보: "+string.Join(" / ",list.Take(5).Select(x=>x.Name+" "+x.Agency))+")");
         return exact[0];
     }
-    public async Task<XDocument> GetDocument(LawHit hit,CancellationToken ct)=>GetDocument(hit,ct,false);
+    public Task<XDocument> GetDocument(LawHit hit,CancellationToken ct)=>GetDocument(hit,ct,false);
     async Task<XDocument> GetDocument(LawHit hit,CancellationToken ct,bool fresh) {
         if(string.IsNullOrWhiteSpace(oc))throw new InvalidOperationException("법제처 OC 인증값을 설정하세요.");
         ct.ThrowIfCancellationRequested();
